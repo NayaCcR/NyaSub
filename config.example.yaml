@@ -1,0 +1,21 @@
+http:
+  address: ":8080"
+  public_base_url: "https://sub.example.com"
+  read_timeout: "15s"
+  write_timeout: "45s"
+database:
+  driver: postgres
+  max_connections: 10
+redis:
+  enabled: false
+  url: "redis://127.0.0.1:6379/0"
+sync:
+  cron: "0 0 * * *"
+  timezone: "Asia/Shanghai"
+  concurrent: 2
+cache:
+  fresh_for: "10m"
+  stale_for: "72h"
+
+# Secrets belong in environment variables:
+# NYASUB_DATABASE_DRIVER, NYASUB_DATABASE_URL, NYASUB_REDIS_URL, NYASUB_MASTER_KEY, NYASUB_COOKIE_KEY

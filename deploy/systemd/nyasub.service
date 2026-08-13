@@ -1,0 +1,26 @@
+[Unit]
+Description=NyaSub subscription orchestration hub
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nyasub
+Group=nyasub
+WorkingDirectory=/opt/nyasub
+EnvironmentFile=/etc/nyasub/nyasub.env
+Environment=NYASUB_WEB_ROOT=/opt/nyasub/web/out
+ExecStartPre=/opt/nyasub/nyasub migrate --config /etc/nyasub/config.yaml
+ExecStart=/opt/nyasub/nyasub serve --config /etc/nyasub/config.yaml
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/nyasub
+CapabilityBoundingSet=
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

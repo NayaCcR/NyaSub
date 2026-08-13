@@ -1,0 +1,21 @@
+http:
+    address: :8080
+    public_base_url: http://127.0.0.1:8080
+database:
+    driver: sqlite
+    url: sqlite://./data/nyasub.db
+    max_connections: 10
+security:
+    master_key: 71e51a79905b18f8ee049799f45013ece382671f461e03ef6455444feb324d0c
+    cookie_key: 8e2df874621abc95cd152e9009561358be994789aae0f8dff8a960ab1f562d1d
+    secure_cookies: false
+sync:
+    cron: 0 0 * * *
+    timezone: UTC
+    concurrent: 2
+cache:
+    fresh_for: 10m0s
+    stale_for: 72h0m0s
+redis:
+    enabled: false
+    url: ""

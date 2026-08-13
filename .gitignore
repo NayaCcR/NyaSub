@@ -1,0 +1,25 @@
+# Go
+/nyasub
+*.exe
+
+# Frontend
+/web/node_modules/
+/web/.next/
+/web/.next-dev/
+/web/out/
+/web/tsconfig.tsbuildinfo
+/web/*.log
+/web/.env.local
+
+# Local configuration and secrets
+/.env
+/config.yaml
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.gocache/
+.gomodcache/
+.runtime/

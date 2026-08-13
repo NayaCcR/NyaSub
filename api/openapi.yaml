@@ -1,0 +1,146 @@
+openapi: 3.1.0
+info:
+  title: NyaSub API
+  version: 1.0.0
+  description: Subscription resource and converter-profile orchestration API. NyaSub does not proxy user traffic or generate client formats itself.
+servers:
+  - url: /api/v1
+tags:
+  - name: Auth
+  - name: Me
+  - name: Sources
+  - name: Nodes
+  - name: Rules
+  - name: Profiles
+  - name: Providers
+  - name: Users
+  - name: Integrations
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Login'}}}}
+      responses: {'200': {$ref: '#/components/responses/Data'}, '401': {$ref: '#/components/responses/Problem'}}
+  /auth/session:
+    get: {tags: [Auth], responses: {'200': {$ref: '#/components/responses/Data'}, '401': {$ref: '#/components/responses/Problem'}}}
+  /auth/logout:
+    post: {tags: [Auth], responses: {'204': {description: Logged out}}}
+  /dashboard:
+    get: {tags: [Me], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /me/profiles:
+    get: {tags: [Me], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /me/subscriptions:
+    get: {tags: [Me], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /me/subscription/profile/{id}:
+    post:
+      tags: [Me]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses: {'200': {$ref: '#/components/responses/Data'}, '404': {$ref: '#/components/responses/Problem'}}
+  /me/subscription/profile/{id}/rotate:
+    post:
+      tags: [Me]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses: {'200': {$ref: '#/components/responses/Data'}}
+  /me/sources/{id}/refresh:
+    post:
+      tags: [Me]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      responses: {'202': {$ref: '#/components/responses/Data'}, '429': {$ref: '#/components/responses/Problem'}}
+  /nodes:
+    get:
+      tags: [Nodes]
+      parameters:
+        - {name: search, in: query, schema: {type: string}}
+        - {name: source_id, in: query, schema: {type: string, format: uuid}}
+        - {name: protocol, in: query, schema: {type: string}}
+        - {name: region, in: query, schema: {type: string}}
+        - {name: tag, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, maximum: 200}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses: {'200': {$ref: '#/components/responses/Data'}}
+  /admin/sources:
+    get: {tags: [Sources], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    post: {tags: [Sources], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/sources/{id}:
+    patch: {tags: [Sources], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated}}}
+    delete: {tags: [Sources], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Soft deleted}}}
+  /admin/sources/{id}/sync:
+    post: {tags: [Sources], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'202': {$ref: '#/components/responses/Data'}}}
+  /admin/nodes:
+    get: {tags: [Nodes], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /admin/nodes/{id}/tags:
+    put:
+      tags: [Nodes]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      requestBody: {$ref: '#/components/requestBodies/NodeTags'}
+      responses: {'204': {description: Tags replaced and affected conversion caches invalidated}}
+  /admin/node-tags:
+    get: {tags: [Nodes], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /admin/node-history:
+    get: {tags: [Nodes], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /admin/rules:
+    get: {tags: [Rules], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    post: {tags: [Rules], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/rules/{id}:
+    patch: {tags: [Rules], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; revision incremented}}}
+    delete: {tags: [Rules], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Disabled}}}
+  /admin/profiles:
+    get: {tags: [Profiles], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    post: {tags: [Profiles], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/profiles/{id}:
+    patch: {tags: [Profiles], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; revision incremented}}}
+    delete: {tags: [Profiles], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Disabled}}}
+  /admin/providers:
+    get: {tags: [Providers], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    post: {tags: [Providers], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/providers/{id}:
+    patch: {tags: [Providers], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; API key is write-only}}}
+  /admin/providers/{id}/test:
+    post: {tags: [Providers], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'200': {$ref: '#/components/responses/Data'}, '502': {$ref: '#/components/responses/Problem'}}}
+  /admin/users:
+    get: {tags: [Users], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    post: {tags: [Users], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/users/{id}:
+    patch: {tags: [Users], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated}}}
+  /admin/users/{id}/sources:
+    put: {tags: [Users], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/IDs'}, responses: {'204': {description: Replaced assignments}}}
+  /admin/users/{id}/profiles:
+    put: {tags: [Users], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/IDs'}, responses: {'204': {description: Replaced assignments}}}
+  /admin/shortlink-providers:
+    get: {tags: [Integrations], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    post: {tags: [Integrations], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/shortlink-providers/{id}/test:
+    post: {tags: [Integrations], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'200': {$ref: '#/components/responses/Data'}}}
+components:
+  securitySchemes:
+    cookieSession: {type: apiKey, in: cookie, name: nyasub_session}
+    csrf: {type: apiKey, in: header, name: X-CSRF-Token}
+  parameters:
+    ID: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  schemas:
+    Login:
+      type: object
+      required: [username, password]
+      properties: {username: {type: string}, password: {type: string, format: password}}
+    Envelope: {type: object, required: [data], properties: {data: {}}}
+    Problem:
+      type: object
+      required: [title, status, detail]
+      properties: {type: {type: string}, title: {type: string}, status: {type: integer}, detail: {type: string}}
+    IDs: {type: object, required: [ids], properties: {ids: {type: array, items: {type: string, format: uuid}}}}
+    NodeTag:
+      type: object
+      required: [key, value]
+      properties: {key: {type: string, maxLength: 32}, value: {type: string, maxLength: 64}, color: {type: string, pattern: '^#[0-9a-fA-F]{6}$'}}
+    NodeTags: {type: object, required: [tags], properties: {tags: {type: array, items: {$ref: '#/components/schemas/NodeTag'}}}}
+  requestBodies:
+    JSON: {required: true, content: {application/json: {schema: {type: object, additionalProperties: true}}}}
+    IDs: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/IDs'}}}}
+    NodeTags: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NodeTags'}}}}
+  responses:
+    Data: {description: Successful response, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}
+    Problem: {description: Error response, content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}}
+security:
+  - cookieSession: []
+    csrf: []
