@@ -6,14 +6,13 @@ build: web
 	$(GO) build -trimpath -ldflags="-s -w" -o dist/nyasub ./cmd/nyasub
 
 web:
-	cd web && npm ci && npm run build
+	cd web && pnpm install --frozen-lockfile && pnpm build
 
 test:
 	$(GO) test ./cmd/... ./internal/...
 
 typecheck:
-	cd web && npm run typecheck
+	cd web && pnpm typecheck
 
 clean:
 	$(GO) clean
-

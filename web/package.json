@@ -2,6 +2,11 @@
   "name": "nyasub-web",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@11.13.1",
+  "engines": {
+    "node": ">=20.9.0",
+    "pnpm": ">=11.0.0"
+  },
   "repository": "https://github.com/nayaccr/nyasub",
   "author": "NayaCcR",
   "scripts": {
