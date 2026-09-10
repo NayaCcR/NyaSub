@@ -15,6 +15,7 @@ import (
 	"github.com/nayaccr/nyasub/internal/auth"
 	"github.com/nayaccr/nyasub/internal/config"
 	"github.com/nayaccr/nyasub/internal/database"
+	"github.com/nayaccr/nyasub/internal/rules"
 )
 
 type Server struct {
@@ -149,6 +150,9 @@ func createAdmin(ctx context.Context, db *database.DB, username, password string
 			return err
 		}
 		if err = tx.QueryRow(ctx, `INSERT INTO organizations(name,owner_id) VALUES('Default',$1) RETURNING id`, id).Scan(&org); err != nil {
+			return err
+		}
+		if err = rules.SeedDefault(ctx, tx, org); err != nil {
 			return err
 		}
 	}

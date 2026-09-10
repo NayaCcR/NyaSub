@@ -25,6 +25,7 @@ import (
 	"github.com/nayaccr/nyasub/internal/rbac"
 	"github.com/nayaccr/nyasub/internal/source"
 	"github.com/nayaccr/nyasub/internal/subscription"
+	ruletemplates "github.com/nayaccr/nyasub/rule-templates"
 )
 
 const sessionCookie = "nyasub_session"
@@ -60,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("GET /health", s.health)
 	root.HandleFunc("GET /ready", s.ready)
+	root.Handle("/rules/", ruletemplates.Handler())
 	root.HandleFunc("GET /setup", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	root.HandleFunc("GET /api/v1/setup/status", s.setupDisabled)
 	root.HandleFunc("POST /api/v1/setup/test", s.setupDisabled)
@@ -81,6 +83,9 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/v1/me/sources/{id}/refresh", s.refreshSource)
 	protected.HandleFunc("GET /api/v1/admin/rules", s.adminRulesList)
 	protected.HandleFunc("POST /api/v1/admin/rules", s.adminRulesCreate)
+	protected.HandleFunc("POST /api/v1/admin/rules/import/preview", s.adminRulesImportPreview)
+	protected.HandleFunc("POST /api/v1/admin/rules/import", s.adminRulesImport)
+	protected.HandleFunc("POST /api/v1/admin/rules/{id}/default", s.adminRulesSetDefault)
 	protected.HandleFunc("PATCH /api/v1/admin/rules/{id}", s.adminRulesUpdate)
 	protected.HandleFunc("DELETE /api/v1/admin/rules/{id}", s.adminRulesDelete)
 	protected.HandleFunc("GET /api/v1/admin/profiles", s.adminProfilesList)
@@ -97,6 +102,12 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/v1/admin/converters/{id}/test", s.adminProvidersTest)
 	protected.HandleFunc("GET /api/v1/admin/sources", s.adminSourcesList)
 	protected.HandleFunc("GET /api/v1/admin/nodes", s.adminNodesList)
+	protected.HandleFunc("POST /api/v1/admin/nodes", s.adminNodesCreate)
+	protected.HandleFunc("GET /api/v1/admin/nodes/{id}", s.adminNodeDetail)
+	protected.HandleFunc("PATCH /api/v1/admin/nodes/{id}", s.adminNodesUpdate)
+	protected.HandleFunc("DELETE /api/v1/admin/nodes/{id}", s.adminNodesDelete)
+	protected.HandleFunc("DELETE /api/v1/admin/nodes/{id}/override", s.adminNodeOverrideDelete)
+	protected.HandleFunc("GET /api/v1/admin/node-groups", s.adminNodeGroupsList)
 	protected.HandleFunc("GET /api/v1/admin/node-tags", s.adminNodeTagsList)
 	protected.HandleFunc("PUT /api/v1/admin/nodes/{id}/tags", s.adminNodeTagsReplace)
 	protected.HandleFunc("GET /api/v1/admin/node-history", s.adminNodeHistory)
@@ -186,7 +197,7 @@ func (s *Server) redeemTicket(w http.ResponseWriter, r *http.Request, rules bool
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if rules {
+	if rules && !strings.HasPrefix(string(body), "[custom]") {
 		w.Header().Set("Content-Type", "application/json")
 	} else {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -286,7 +297,11 @@ func (s *Server) recover(next http.Handler) http.Handler {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	return decodeJSONLimit(w, r, target, 1<<20)
+}
+
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {

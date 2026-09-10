@@ -163,7 +163,10 @@ func TransformMigration(raw, dialect string) string {
 		raw = strings.ReplaceAll(raw, typ, replacement)
 	}
 	for _, typ := range []string{"user_role", "user_status", "provider_type", "provider_status", "provider_visibility", "privacy_level", "job_status"} {
-		raw = strings.ReplaceAll(raw, typ, "text")
+		// Replace the type after a column name, never the name itself. In
+		// particular, "privacy_level privacy_level" must retain its column.
+		re := regexp.MustCompile(`(\b[A-Za-z_][A-Za-z0-9_]*\s+)` + typ + `\b`)
+		raw = re.ReplaceAllString(raw, "${1}text")
 	}
 	raw = strings.ReplaceAll(raw, " WHERE deleted_at IS NULL", "")
 	raw = strings.ReplaceAll(raw, " WHERE status IN ('pending','running')", "")

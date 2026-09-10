@@ -11,13 +11,13 @@ export const dictionaries: Record<string, MessageTree> = {
   "zh-CN": {
     common: { close: "关闭", loading: "加载中...", retry: "重试" },
     nav: {
-      dashboard: "总览", subscription: "我的订阅", nodes: "节点资源", sources: "订阅来源", rules: "规则模板",
-      profiles: "转换 Profile", providers: "转换服务", integrations: "外部集成",
-      users: "用户与权限", sync: "同步记录", audit: "操作日志",
+      dashboard: "总览", subscription: "我的订阅", nodes: "节点与分组", sources: "订阅来源", rules: "规则模板",
+      profiles: "分发订阅", providers: "转换服务", integrations: "外部集成",
+      users: "用户与权限", sync: "同步记录", audit: "操作日志", settings: "系统设置",
     },
     layout: {
-      groups: { personal: "我的空间", resources: "资源编排", administration: "系统管理" },
-      header: { console: "订阅编排中心", workspace: "私有工作区" },
+      groups: { personal: "我的空间", resources: "订阅分发", administration: "系统管理" },
+      header: { console: "订阅分发面板", workspace: "私有工作区" },
       nav: { open: "打开导航" },
       style: {
         label: "界面布局",
@@ -35,11 +35,11 @@ export const dictionaries: Record<string, MessageTree> = {
     common: { close: "Close", loading: "Loading...", retry: "Retry" },
     nav: {
       dashboard: "Overview", subscription: "My subscriptions", nodes: "Node explorer", sources: "Sources", rules: "Rule templates",
-      profiles: "Converter profiles", providers: "Providers", integrations: "Integrations",
-      users: "Users & access", sync: "Sync history", audit: "Audit log",
+      profiles: "Distribution profiles", providers: "Providers", integrations: "Integrations",
+      users: "Users & access", sync: "Sync history", audit: "Audit log", settings: "Settings",
     },
     layout: {
-      groups: { personal: "My workspace", resources: "Orchestration", administration: "Administration" },
+      groups: { personal: "My workspace", resources: "Distribution", administration: "Administration" },
       header: { console: "Subscription hub", workspace: "Private workspace" },
       nav: { open: "Open navigation" },
       style: {

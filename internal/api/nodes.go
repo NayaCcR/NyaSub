@@ -125,6 +125,7 @@ func parseNodeQuery(r *http.Request) explorer.Query {
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	return explorer.Query{
 		Search: strings.TrimSpace(r.URL.Query().Get("search")), SourceID: r.URL.Query().Get("source_id"),
+		Group:    r.URL.Query().Get("group"),
 		Protocol: strings.ToLower(strings.TrimSpace(r.URL.Query().Get("protocol"))), Region: strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("region"))), Tag: r.URL.Query().Get("tag"),
 		Limit: limit, Offset: offset,
 	}

@@ -63,6 +63,37 @@ func Migrate(ctx context.Context, db *DB, directory string) error {
 			return err
 		}
 	}
+	return repairProviderPrivacyColumn(ctx, db)
+}
+
+// Releases before the enum transformer fix created a column named "text".
+// Inspect the schema so both existing and fresh installations migrate safely.
+func repairProviderPrivacyColumn(ctx context.Context, db *DB) error {
+	if db.Dialect == "postgres" {
+		return nil
+	}
+	rows, err := db.Query(ctx, `SELECT * FROM converter_providers WHERE 1=0`)
+	if err != nil {
+		return err
+	}
+	columns, err := rows.Columns()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	legacy := false
+	for _, column := range columns {
+		if column == "privacy_level" {
+			return nil
+		}
+		legacy = legacy || column == "text"
+	}
+	if legacy {
+		_, err = db.Exec(ctx, `ALTER TABLE converter_providers RENAME COLUMN text TO privacy_level`)
+		if err != nil {
+			return fmt.Errorf("repair provider privacy column: %w", err)
+		}
+	}
 	return nil
 }
 

@@ -47,3 +47,34 @@ func TestParseClashAndSingBox(t *testing.T) {
 		t.Fatalf("sing-box: nodes=%d err=%v", len(nodes), err)
 	}
 }
+
+func TestHysteria2AliasesAuthenticationAndDefaultPort(t *testing.T) {
+	for _, scheme := range []string{"hysteria2", "hy2", "h2"} {
+		nodes, err := Parse([]byte(scheme + "://user:p%40ss@edge.example.com?sni=tls.example.com#Node"))
+		if err != nil || len(nodes) != 1 {
+			t.Fatalf("%s: %+v, %v", scheme, nodes, err)
+		}
+		if nodes[0].Protocol != "hysteria2" || nodes[0].Port != 443 || nodes[0].Options["password"] != "user:p@ss" {
+			t.Fatalf("authentication/default port lost: %+v", nodes[0])
+		}
+		uri, err := nodes[0].URI()
+		if err != nil {
+			t.Fatal(err)
+		}
+		roundTrip, err := Parse([]byte(uri))
+		if err != nil || len(roundTrip) != 1 || roundTrip[0].Options["password"] != "user:p@ss" {
+			t.Fatalf("URI round-trip lost authentication: %+v, %v", roundTrip, err)
+		}
+	}
+	if nodes, err := Parse([]byte("hy2://edge.example.com#WithoutAuth")); err != nil || len(nodes) != 1 {
+		t.Fatalf("optional Hysteria2 auth rejected: %+v, %v", nodes, err)
+	}
+}
+
+func TestRejectMissingRequiredCredentials(t *testing.T) {
+	for _, uri := range []string{"vless://edge.example.com:443#NoUUID", "trojan://edge.example.com:443#NoPassword", "tuic://id@edge.example.com:443#NoPassword"} {
+		if _, err := Parse([]byte(uri)); err == nil {
+			t.Fatalf("accepted missing credentials: %s", uri)
+		}
+	}
+}

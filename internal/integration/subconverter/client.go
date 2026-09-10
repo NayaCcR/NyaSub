@@ -32,9 +32,16 @@ func (c *Client) Convert(ctx context.Context, configured provider.Provider, inpu
 	if err := provider.Validate(configured); err != nil {
 		return provider.Response{}, err
 	}
+	routing, err := buildImportedRouting(input)
+	if err != nil {
+		return provider.Response{}, err
+	}
 	var lines []string
 	for _, node := range input.Nodes {
 		uri, err := node.URI()
+		if err != nil && routing != nil {
+			return provider.Response{}, fmt.Errorf("serialize node %q for imported routing: %w", node.Name, err)
+		}
 		if err == nil {
 			lines = append(lines, uri)
 		}
@@ -44,9 +51,8 @@ func (c *Client) Convert(ctx context.Context, configured provider.Provider, inpu
 	}
 	nodes := []byte(base64.StdEncoding.EncodeToString([]byte(strings.Join(lines, "\n"))))
 	rules, _ := json.Marshal(map[string]json.RawMessage{"rule_payload": input.RulePayload, "parameters": input.Parameters})
-	ticket, err := c.createTicket(ctx, configured.ID, nodes, rules)
-	if err != nil {
-		return provider.Response{}, err
+	if routing != nil {
+		rules = routing.config
 	}
 	endpoint, err := url.Parse(configured.Endpoint)
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
@@ -55,9 +61,28 @@ func (c *Client) Convert(ctx context.Context, configured provider.Provider, inpu
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/sub"
 	query := endpoint.Query()
 	query.Set("target", input.TargetFormat)
-	query.Set("url", c.PublicBaseURL+"/internal/converter-input/"+ticket)
 	for key, value := range decodeStringParameters(input.Parameters) {
 		query.Set(key, value)
+	}
+	// NyaSub calls Mihomo-compatible YAML "clash-meta". Upstream SubConverter
+	// accepts only clash/clashr, with new_name selecting the modern YAML keys.
+	// See src/handler/interfaces.cpp (target dispatch and argClashNewField).
+	if query.Get("target") == "clash-meta" {
+		query.Set("target", "clash")
+		query.Set("new_name", "true")
+	}
+	if routing != nil {
+		if err := routing.applyQuery(query, c.PublicBaseURL, ""); err != nil {
+			return provider.Response{}, err
+		}
+	}
+	ticket, err := c.createTicket(ctx, configured.ID, nodes, rules)
+	if err != nil {
+		return provider.Response{}, err
+	}
+	query.Set("url", c.PublicBaseURL+"/internal/converter-input/"+ticket)
+	if routing != nil {
+		query.Set("config", c.PublicBaseURL+"/internal/converter-rules/"+ticket)
 	}
 	endpoint.RawQuery = query.Encode()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
@@ -79,6 +104,11 @@ func (c *Client) Convert(ctx context.Context, configured provider.Provider, inpu
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {
 		return provider.Response{}, errors.New("SubConverter returned an empty configuration")
+	}
+	if routing != nil {
+		if err := routing.validateResponse(query.Get("target"), body); err != nil {
+			return provider.Response{}, err
+		}
 	}
 	contentType := response.Header.Get("Content-Type")
 	if contentType == "" {

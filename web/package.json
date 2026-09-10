@@ -14,7 +14,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:rules": "tsc src/components/rules/routing-model.ts src/components/rules/routing-model.test.ts --outDir ../.runtime/rules-tests --module commonjs --target ES2022 --esModuleInterop --skipLibCheck && node --test ../.runtime/rules-tests/routing-model.test.js",
+    "test:catalog": "tsc src/lib/rule-catalog.ts src/lib/rule-catalog.test.ts --outDir ../.runtime/rule-catalog-tests --module commonjs --target ES2022 --esModuleInterop --skipLibCheck --resolveJsonModule && node --test ../.runtime/rule-catalog-tests/lib/rule-catalog.test.js"
   },
   "dependencies": {
     "@swc/helpers": "^0.5.15",

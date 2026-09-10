@@ -17,6 +17,44 @@ func TestSQLiteOpenAndMigration(t *testing.T) {
 	if err := Migrate(context.Background(), db, filepath.Join("..", "..", "migrations")); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(context.Background(), `SELECT privacy_level FROM converter_providers`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateRepairsLegacyProviderColumn(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, "sqlite", "file:"+filepath.Join(t.TempDir(), "legacy.db"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	directory := filepath.Join("..", "..", "migrations")
+	if err := Migrate(ctx, db, directory); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE converter_providers RENAME COLUMN privacy_level TO text`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO users(id,username,password_hash) VALUES('u','test','hash')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO organizations(id,name,owner_id) VALUES('o','test','u')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO converter_providers(id,organization_id,name,type,endpoint,text) VALUES('p','o','test','custom_http','https://example.com','local')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, db, directory); err != nil {
+		t.Fatal(err)
+	}
+	var privacy string
+	if err := db.QueryRow(ctx, `SELECT privacy_level FROM converter_providers WHERE id='p'`).Scan(&privacy); err != nil || privacy != "local" {
+		t.Fatalf("privacy=%q err=%v", privacy, err)
+	}
+	if err := Migrate(ctx, db, directory); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSQLiteUsesOneConnection(t *testing.T) {

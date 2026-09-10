@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: NyaSub API
   version: 1.0.0
-  description: Subscription resource and converter-profile orchestration API. NyaSub does not proxy user traffic or generate client formats itself.
+  description: Private subscription distribution API for upstream subscriptions and independent nodes. Quotas belong to shared upstream accounts; NyaSub does not meter proxy traffic, offer billing, or generate client formats itself. Mutation requests require the session CSRF token.
 servers:
   - url: /api/v1
 tags:
@@ -27,7 +27,15 @@ paths:
   /auth/logout:
     post: {tags: [Auth], responses: {'204': {description: Logged out}}}
   /dashboard:
-    get: {tags: [Me], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    get:
+      tags: [Me]
+      description: Assigned source overview. remaining_bytes sums only sources with known traffic; unknown values remain null.
+      responses:
+        '200':
+          description: Dashboard with traffic completeness
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/Dashboard'}}}
   /me/profiles:
     get: {tags: [Me], responses: {'200': {$ref: '#/components/responses/Data'}}}
   /me/subscriptions:
@@ -56,22 +64,97 @@ paths:
         - {name: protocol, in: query, schema: {type: string}}
         - {name: region, in: query, schema: {type: string}}
         - {name: tag, in: query, schema: {type: string}}
+        - {name: group, in: query, description: Exact group name, schema: {type: string}}
         - {name: limit, in: query, schema: {type: integer, maximum: 200}}
         - {name: offset, in: query, schema: {type: integer, minimum: 0}}
       responses: {'200': {$ref: '#/components/responses/Data'}}
   /admin/sources:
     get: {tags: [Sources], responses: {'200': {$ref: '#/components/responses/Data'}}}
-    post: {tags: [Sources], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+    post:
+      tags: [Sources]
+      description: Creates a remote source and assigns it to its creator. Enabled sources are automatically queued for synchronization. Manual sources are created through POST /admin/nodes.
+      requestBody: {$ref: '#/components/requestBodies/JSON'}
+      responses:
+        '201':
+          description: Source saved; inspect sync_status to distinguish queue success from failure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [id, sync_status]
+                    properties:
+                      id: {type: string}
+                      sync_status: {type: string, enum: [pending, failed, disabled]}
+                      job_id: {type: string}
+                      sync_error: {type: string}
+        '400': {$ref: '#/components/responses/Problem'}
   /admin/sources/{id}:
     patch: {tags: [Sources], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated}}}
     delete: {tags: [Sources], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Soft deleted}}}
   /admin/sources/{id}/sync:
     post: {tags: [Sources], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'202': {$ref: '#/components/responses/Data'}}}
   /admin/nodes:
-    get: {tags: [Nodes], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    get:
+      tags: [Nodes]
+      description: Organization node summaries, including disabled nodes; connection credentials are omitted.
+      parameters:
+        - {name: search, in: query, schema: {type: string}}
+        - {name: source_id, in: query, schema: {type: string}}
+        - {name: group, in: query, schema: {type: string}}
+        - {name: protocol, in: query, schema: {type: string}}
+        - {name: region, in: query, schema: {type: string}}
+        - {name: tag, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses: {'200': {$ref: '#/components/responses/Data'}}
+    post:
+      tags: [Nodes]
+      description: Creates one independent node in an existing or named manual source and assigns that source to the creator. Requires subscription_manage in the current organization.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NodeCreate'}}}}
+      responses:
+        '201': {$ref: '#/components/responses/NodeDetail'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+  /admin/nodes/{id}:
+    parameters: [{$ref: '#/components/parameters/ID'}]
+    get:
+      tags: [Nodes]
+      description: Returns full connection parameters, including credentials, to organization administrators with subscription_manage.
+      responses: {'200': {$ref: '#/components/responses/NodeDetail'}, '403': {$ref: '#/components/responses/Problem'}, '404': {$ref: '#/components/responses/Problem'}}
+    patch:
+      tags: [Nodes]
+      description: Replaces supplied connection fields, groups or enabled state. Omitted parts are preserved. Upstream connection edits are stored as local overrides that survive synchronization of the same original fingerprint. Nodes cannot move between sources.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NodePatch'}}}}
+      responses: {'200': {$ref: '#/components/responses/NodeDetail'}, '400': {$ref: '#/components/responses/Problem'}, '403': {$ref: '#/components/responses/Problem'}, '404': {$ref: '#/components/responses/Problem'}}
+    delete:
+      tags: [Nodes]
+      description: Deletes independent nodes only. Disable upstream nodes through PATCH instead.
+      responses: {'204': {description: Independent node deleted}, '400': {$ref: '#/components/responses/Problem'}, '403': {$ref: '#/components/responses/Problem'}, '404': {$ref: '#/components/responses/Problem'}}
+  /admin/nodes/{id}/override:
+    delete:
+      tags: [Nodes]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      description: Restores the most recently synchronized upstream payload and default enabled state by deleting the local override. Group tags remain. Manual nodes cannot be reset.
+      responses: {'204': {description: Upstream override reset}, '400': {$ref: '#/components/responses/Problem'}, '403': {$ref: '#/components/responses/Problem'}, '404': {$ref: '#/components/responses/Problem'}}
+  /admin/node-groups:
+    get:
+      tags: [Nodes]
+      description: Lists groups with members in this organization, including disabled nodes. Change membership with PATCH /admin/nodes/{id}; group tags are created as needed.
+      responses:
+        '200':
+          description: Group names and member counts
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NodeGroup'}}}}
+        '403': {$ref: '#/components/responses/Problem'}
   /admin/nodes/{id}/tags:
     put:
       tags: [Nodes]
+      description: Replaces all structured tags, including group tags. Include key=group tags to retain memberships, or PATCH the node groups field to change groups only.
       parameters: [{$ref: '#/components/parameters/ID'}]
       requestBody: {$ref: '#/components/requestBodies/NodeTags'}
       responses: {'204': {description: Tags replaced and affected conversion caches invalidated}}
@@ -80,16 +163,77 @@ paths:
   /admin/node-history:
     get: {tags: [Nodes], responses: {'200': {$ref: '#/components/responses/Data'}}}
   /admin/rules:
-    get: {tags: [Rules], responses: {'200': {$ref: '#/components/responses/Data'}}}
+    get:
+      tags: [Rules]
+      description: Lists organization templates. is_default marks the highest-priority enabled template; equal priorities are ordered by name and ID.
+      responses:
+        '200':
+          description: Rule templates
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/RuleTemplate'}}}}
     post: {tags: [Rules], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/rules/import/preview:
+    post:
+      tags: [Rules]
+      description: Requires rule_manage. Extracts ordered rules and reusable groups from one Clash YAML document without saving. YAML content is limited to 4 MiB; the entire JSON request is limited to 8 MiB. Upstream node credentials, DNS and unrelated client settings are discarded; external providers and invalid references are rejected.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RuleImportRequest'}}}}
+      responses:
+        '200': {$ref: '#/components/responses/RuleImportPreview'}
+        '400': {$ref: '#/components/responses/Problem'}
+  /admin/rules/import:
+    post:
+      tags: [Rules]
+      description: Requires rule_manage. Extracts and saves a new enabled template. make_default raises its priority; existing profile bindings remain unchanged. YAML content is limited to 4 MiB; the entire JSON request is limited to 8 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - {$ref: '#/components/schemas/RuleImportRequest'}
+                - {required: [name]}
+      responses:
+        '201':
+          description: Saved template with import preview and identifier
+          headers:
+            Cache-Control: {schema: {type: string, const: no-store}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - {$ref: '#/components/schemas/RuleImportResult'}
+                      - {type: object, required: [id], properties: {id: {type: string, format: uuid}}}
+        '400': {$ref: '#/components/responses/Problem'}
+  /admin/rules/{id}/default:
+    post:
+      tags: [Rules]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      description: Requires rule_manage. Enables this template and raises its priority to become the default for new profiles. Does not change existing profile bindings.
+      responses:
+        '204': {description: Default template updated}
+        '404': {$ref: '#/components/responses/Problem'}
   /admin/rules/{id}:
     patch: {tags: [Rules], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; revision incremented}}}
     delete: {tags: [Rules], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Disabled}}}
   /admin/profiles:
     get: {tags: [Profiles], responses: {'200': {$ref: '#/components/responses/Data'}}}
-    post: {tags: [Profiles], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+    post:
+      tags: [Profiles]
+      description: Creates a distribution profile and assigns it to its creator. Selection only narrows user source authorization. An omitted or empty rule_template_id chooses the current highest-priority enabled template; creation fails if none exists.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ProfileCreate'}}}}
+      responses: {'201': {$ref: '#/components/responses/Data'}, '400': {$ref: '#/components/responses/Problem'}}
   /admin/profiles/{id}:
-    patch: {tags: [Profiles], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; revision incremented}}}
+    patch:
+      tags: [Profiles]
+      parameters: [{$ref: '#/components/parameters/ID'}]
+      description: Updates a profile. Omitted selection, parameters and short_link_enabled are preserved. A supplied selection replaces the entire selection; an empty object clears restrictions.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ProfilePatch'}}}}
+      responses: {'204': {description: Updated; revision incremented}, '400': {$ref: '#/components/responses/Problem'}, '404': {$ref: '#/components/responses/Problem'}}
     delete: {tags: [Profiles], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Disabled}}}
   /admin/providers:
     get: {tags: [Providers], responses: {'200': {$ref: '#/components/responses/Data'}}}
@@ -112,6 +256,28 @@ paths:
     post: {tags: [Integrations], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
   /admin/shortlink-providers/{id}/test:
     post: {tags: [Integrations], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'200': {$ref: '#/components/responses/Data'}}}
+  /s/{token}:
+    servers: [{url: /}]
+    get:
+      tags: [Me]
+      security: []
+      description: Public token endpoint. Current user/source/profile authorization and enabled state are checked before serving cached or converted output. Each selected upstream source is counted once for traffic; quotas are shared upstream account totals, not per-user metering.
+      parameters:
+        - {name: token, in: path, required: true, schema: {type: string}}
+        - {name: format, in: query, description: Must match the profile target format if supplied, schema: {type: string}}
+      responses:
+        '200':
+          description: Provider-generated configuration
+          headers:
+            Subscription-Userinfo: {description: Present only when every exported source has complete representable counters; totals are aggregated and expiry is the earliest available source expiry, schema: {type: string}}
+            X-NyaSub-Traffic: {description: Completeness and freshness of upstream accounting, schema: {type: string, enum: [complete, partial, unreported, stale]}}
+            X-NyaSub-Cache: {description: Configuration cache status; independent of traffic freshness, schema: {type: string, enum: [fresh, stale]}}
+          content:
+            application/octet-stream: {schema: {type: string}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
 components:
   securitySchemes:
     cookieSession: {type: apiKey, in: cookie, name: nyasub_session}
@@ -129,6 +295,198 @@ components:
       required: [title, status, detail]
       properties: {type: {type: string}, title: {type: string}, status: {type: integer}, detail: {type: string}}
     IDs: {type: object, required: [ids], properties: {ids: {type: array, items: {type: string, format: uuid}}}}
+    NormalizedNode:
+      type: object
+      required: [name, protocol, server, port]
+      description: Complete normalized connection payload. Protocol-specific credentials and transport/TLS settings live in options. Submitting node replaces the entire payload, not individual options.
+      properties:
+        source_id: {type: string, readOnly: true}
+        name: {type: string, minLength: 1, description: Maximum 256 UTF-8 bytes}
+        protocol: {type: string, enum: [ss, vmess, vless, trojan, hysteria2, tuic, hy2, h2], description: hy2 and h2 inputs normalize to hysteria2}
+        server: {type: string, minLength: 1}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        tags: {type: array, items: {type: string}}
+        options:
+          type: object
+          additionalProperties: true
+          description: For example uuid for VLESS/VMess, password for Trojan/Hysteria2, cipher and password for SS, uuid and password for TUIC. Exact requirements follow the selected protocol.
+    NodeGroups:
+      type: array
+      maxItems: 32
+      description: Replaces node group membership. Empty clears all groups; names use at most 64 UTF-8 bytes and cannot contain line breaks.
+      items: {type: string, minLength: 1}
+    NodeCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        source_id: {type: string, description: Existing manual source in the administrator organization}
+        source_name: {type: string, description: Find or create a manual source by name; defaults to 独立节点}
+        uri: {type: string, description: Exactly one supported node URI, not a subscription URL or batch}
+        node: {$ref: '#/components/schemas/NormalizedNode'}
+        groups: {$ref: '#/components/schemas/NodeGroups'}
+        enabled: {type: boolean, default: true}
+      oneOf:
+        - {required: [uri], not: {required: [node]}}
+        - {required: [node], not: {required: [uri]}}
+      not: {required: [source_id, source_name]}
+    NodePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        uri: {type: string, description: Replaces the full connection payload}
+        node: {$ref: '#/components/schemas/NormalizedNode'}
+        groups: {$ref: '#/components/schemas/NodeGroups'}
+        enabled: {type: boolean}
+      anyOf:
+        - {required: [uri]}
+        - {required: [node]}
+        - {required: [groups]}
+        - {required: [enabled]}
+      not: {required: [uri, node]}
+    NodeDetail:
+      type: object
+      required: [id, source_id, source_name, source_type, source_version, node, groups, enabled, overridden]
+      properties:
+        id: {type: string}
+        source_id: {type: string}
+        source_name: {type: string}
+        source_type: {type: string, description: manual for independent nodes; other values identify upstream sources}
+        source_version: {type: integer}
+        node: {$ref: '#/components/schemas/NormalizedNode'}
+        groups: {$ref: '#/components/schemas/NodeGroups'}
+        enabled: {type: boolean}
+        overridden: {type: boolean, description: Whether an upstream node has a local payload or enabled-state override}
+    NodeGroup:
+      type: object
+      required: [name, node_count]
+      properties: {name: {type: string}, node_count: {type: integer, minimum: 0}}
+    RuleImportRequest:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content: {type: string, minLength: 1, description: Complete Clash YAML. YAML content must be at most 4 MiB; the entire JSON request must be at most 8 MiB.}
+        name: {type: string, minLength: 1, description: Required when saving; maximum 256 UTF-8 bytes}
+        description: {type: string}
+        make_default: {type: boolean, default: false}
+    RuleImportResult:
+      type: object
+      required: [node_filter, node_transform, rule_payload, summary, warnings]
+      properties:
+        node_filter: {type: array, items: {type: object}, description: Empty for imports; existing filter engine remains available}
+        node_transform: {type: array, items: {type: object}, description: Empty for imports}
+        rule_payload: {$ref: '#/components/schemas/ClashRoutingPayload'}
+        summary:
+          type: object
+          required: [rule_count, group_count, removed_node_count]
+          properties:
+            rule_count: {type: integer, minimum: 1}
+            group_count: {type: integer, minimum: 0}
+            removed_node_count: {type: integer, minimum: 0, description: Original upstream node definitions excluded from the template}
+        warnings: {type: array, items: {type: string}, description: Reports dynamic region substitutions and candidates that cannot be reused}
+    ClashRoutingPayload:
+      type: object
+      required: [format, rules, groups]
+      properties:
+        format: {type: string, const: clash}
+        rules: {type: array, minItems: 1, items: {type: string}, description: Original ordered inline routing rules. External RULE-SET and SUB-RULE dependencies are unsupported.}
+        groups: {type: array, items: {$ref: '#/components/schemas/RoutingGroup'}}
+    RoutingGroup:
+      type: object
+      required: [name, type, proxies]
+      properties:
+        name: {type: string, minLength: 1}
+        type: {type: string, enum: [select, url-test, fallback, load-balance]}
+        proxies: {type: array, items: {type: string}, description: Ordered static group references and built-in policies; never original airport node names}
+        include_all_nodes: {type: boolean, description: Expand to all authorized and selected output nodes}
+        regions: {type: array, items: {type: string, pattern: '^[A-Z]{2}$'}, description: Dynamically match regions inferred from output node names}
+        nodes_position: {type: integer, minimum: 0, description: Dynamic nodes are inserted before this static index; defaults to appending}
+        url: {type: string, format: uri}
+        interval: {type: integer, minimum: 0}
+        tolerance: {type: integer, minimum: 0}
+    RuleTemplate:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        description: {type: string}
+        node_filter: {type: array, items: {type: object}}
+        node_transform: {type: array, items: {type: object}}
+        rule_payload: {type: object, additionalProperties: true, description: ClashRoutingPayload for imported Clash routing; legacy provider-specific payloads remain supported}
+        priority: {type: integer}
+        enabled: {type: boolean}
+        is_default: {type: boolean, readOnly: true, description: Highest-priority enabled template in the organization}
+        schema_version: {type: integer}
+        revision: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ProfileSelection:
+      type: object
+      description: Narrows authorized enabled nodes before applying the rule template. Empty or omitted arrays impose no restriction. Nonempty source_ids and groups intersect; any listed group may match. This never grants access to unassigned sources.
+      properties:
+        source_ids: {type: array, items: {type: string}}
+        groups: {type: array, items: {type: string}}
+    ProfilePatch:
+      type: object
+      properties:
+        name: {type: string}
+        provider_id: {type: string}
+        rule_template_id: {type: string, description: On create, omitted or empty selects the current default enabled template. On patch, omitted or empty preserves the existing binding.}
+        target_format: {type: string}
+        parameters: {type: object, additionalProperties: true}
+        selection: {$ref: '#/components/schemas/ProfileSelection'}
+        short_link_enabled: {type: boolean}
+        enabled: {type: boolean}
+    ProfileCreate:
+      allOf:
+        - {$ref: '#/components/schemas/ProfilePatch'}
+        - {required: [name, provider_id, target_format]}
+    ProviderNodeGroup:
+      type: object
+      description: Resolved after authorization, filtering and renaming. NyaSubConverter and Custom HTTP receive this JSON directly. For Clash routing payloads, SubConverter translates groups and ordered rules into a temporary configuration for clash, clash-meta and clashr targets. Empty region groups keep their static fallbacks or use REJECT.
+      required: [name, type, nodes]
+      properties:
+        name: {type: string}
+        type: {type: string, enum: [select, url-test, fallback, load-balance]}
+        nodes: {type: array, items: {type: string}, description: Ordered output node names and static group/policy references. Duplicate node names gain numeric suffixes without changing stored names.}
+        url: {type: string, format: uri}
+        interval: {type: integer, minimum: 0}
+        tolerance: {type: integer, minimum: 0}
+    SourceSummary:
+      type: object
+      description: Shared upstream account counters, not per-user metering. Missing counters are null; invalid or absent headers preserve the last valid snapshot.
+      properties:
+        id: {type: string}
+        name: {type: string}
+        remark: {type: string}
+        type: {type: string}
+        enabled: {type: boolean}
+        content_version: {type: integer}
+        node_count: {type: integer}
+        upload: {type: [integer, 'null'], minimum: 0}
+        download: {type: [integer, 'null'], minimum: 0}
+        total: {type: [integer, 'null'], minimum: 0}
+        remaining: {type: [integer, 'null'], minimum: 0}
+        expire_at: {type: [string, 'null'], format: date-time}
+        last_sync_at: {type: [string, 'null'], format: date-time}
+        last_attempt_at: {type: [string, 'null'], format: date-time}
+        stats_updated_at: {type: [string, 'null'], format: date-time}
+        traffic_status: {type: string, enum: [reported, unreported, partial, stale]}
+        status: {type: string, enum: [healthy, warning, error, unknown, disabled]}
+        url_configured: {type: boolean}
+    Dashboard:
+      type: object
+      properties:
+        source_count: {type: integer}
+        expiring_count: {type: integer}
+        sync_errors: {type: integer}
+        remaining_bytes: {type: [integer, 'null'], description: Sum of known source remaining bytes; null when none are known or aggregate arithmetic exceeds the supported range}
+        known_traffic_source_count: {type: integer}
+        unknown_traffic_source_count: {type: integer}
+        traffic_complete: {type: boolean}
+        traffic_stale: {type: boolean}
+        profiles: {type: array, items: {type: object}}
+        sources: {type: array, items: {$ref: '#/components/schemas/SourceSummary'}}
     NodeTag:
       type: object
       required: [key, value]
@@ -140,6 +498,20 @@ components:
     NodeTags: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NodeTags'}}}}
   responses:
     Data: {description: Successful response, content: {application/json: {schema: {$ref: '#/components/schemas/Envelope'}}}}
+    RuleImportPreview:
+      description: Extracted reusable routing template; no upstream connection credentials
+      headers:
+        Cache-Control: {schema: {type: string, const: no-store}}
+      content:
+        application/json:
+          schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/RuleImportResult'}}}
+    NodeDetail:
+      description: Full node connection detail; credentials are restricted to organization administrators
+      headers:
+        Cache-Control: {schema: {type: string, const: no-store}}
+      content:
+        application/json:
+          schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/NodeDetail'}}}
     Problem: {description: Error response, content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}}
 security:
   - cookieSession: []

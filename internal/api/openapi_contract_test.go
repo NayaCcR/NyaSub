@@ -14,14 +14,42 @@ func TestOpenAPIContractParsesAndIncludesNodeExplorer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var document struct {
-		Paths map[string]any `yaml:"paths"`
+		Paths      map[string]map[string]any `yaml:"paths"`
+		Components struct {
+			Schemas map[string]any `yaml:"schemas"`
+		} `yaml:"components"`
 	}
 	if err := yaml.Unmarshal(raw, &document); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/nodes", "/admin/nodes", "/admin/nodes/{id}/tags"} {
-		if _, exists := document.Paths[path]; !exists {
+	for path, methods := range map[string][]string{
+		"/nodes":                      {"get"},
+		"/admin/nodes":                {"get", "post"},
+		"/admin/nodes/{id}":           {"get", "patch", "delete"},
+		"/admin/nodes/{id}/override":  {"delete"},
+		"/admin/nodes/{id}/tags":      {"put"},
+		"/admin/node-groups":          {"get"},
+		"/admin/profiles":             {"get", "post"},
+		"/admin/profiles/{id}":        {"patch", "delete"},
+		"/admin/rules/import/preview": {"post"},
+		"/admin/rules/import":         {"post"},
+		"/admin/rules/{id}/default":   {"post"},
+		"/s/{token}":                  {"get"},
+	} {
+		operations, exists := document.Paths[path]
+		if !exists {
 			t.Errorf("OpenAPI path %s is missing", path)
+			continue
+		}
+		for _, method := range methods {
+			if _, exists := operations[method]; !exists {
+				t.Errorf("OpenAPI operation %s %s is missing", method, path)
+			}
+		}
+	}
+	for _, schema := range []string{"NodeCreate", "NodePatch", "NodeDetail", "NodeGroup", "ProfileSelection", "ProfileCreate", "ProfilePatch", "ProviderNodeGroup", "SourceSummary", "Dashboard", "RuleTemplate", "RuleImportRequest", "RuleImportResult", "ClashRoutingPayload", "RoutingGroup"} {
+		if _, exists := document.Components.Schemas[schema]; !exists {
+			t.Errorf("OpenAPI schema %s is missing", schema)
 		}
 	}
 }

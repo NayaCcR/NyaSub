@@ -79,14 +79,18 @@ func parseURI(raw string) (normalize.Node, error) {
 		return normalize.Node{}, err
 	}
 	protocol := strings.ToLower(u.Scheme)
-	if protocol == "hy2" {
+	if protocol == "hy2" || protocol == "h2" {
 		protocol = "hysteria2"
 	}
 	if protocol != "ss" && protocol != "vless" && protocol != "trojan" && protocol != "hysteria2" && protocol != "tuic" {
 		return normalize.Node{}, fmt.Errorf("unsupported URI scheme %q", protocol)
 	}
 	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
+	rawPort := u.Port()
+	if rawPort == "" && protocol == "hysteria2" {
+		rawPort = "443"
+	}
+	port, err := strconv.Atoi(rawPort)
 	if err != nil {
 		return normalize.Node{}, fmt.Errorf("%s port: %w", protocol, err)
 	}
@@ -127,7 +131,11 @@ func parseURI(raw string) (normalize.Node, error) {
 			options["password"] = credential
 		}
 		if password, present := u.User.Password(); present {
-			options["password"] = password
+			if protocol == "hysteria2" {
+				options["password"] = credential + ":" + password
+			} else {
+				options["password"] = password
+			}
 		}
 	}
 	node := normalize.Node{Name: cleanText(name), Protocol: protocol, Server: cleanText(host), Port: port, Options: options}
@@ -150,6 +158,11 @@ func parseVMess(raw string) (normalize.Node, error) {
 		"transport": mapString(value, "net"), "header_type": mapString(value, "type"),
 		"host": mapString(value, "host"), "path": mapString(value, "path"),
 		"tls": mapString(value, "tls"), "sni": mapString(value, "sni"),
+	}
+	for field, key := range map[string]string{"alpn": "alpn", "fp": "fp", "scy": "security"} {
+		if text := mapString(value, field); text != "" {
+			options[key] = text
+		}
 	}
 	node := normalize.Node{Name: cleanText(mapString(value, "ps")), Protocol: "vmess", Server: cleanText(mapString(value, "add")), Port: port, Options: options}
 	return node, node.Validate()
@@ -197,7 +210,7 @@ func parseClash(raw []byte) ([]normalize.Node, error) {
 	var nodes []normalize.Node
 	for _, proxy := range doc.Proxies {
 		protocol := strings.ToLower(fmt.Sprint(proxy["type"]))
-		if protocol == "hy2" {
+		if protocol == "hy2" || protocol == "h2" {
 			protocol = "hysteria2"
 		}
 		port, _ := strconv.Atoi(fmt.Sprint(proxy["port"]))

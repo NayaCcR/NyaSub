@@ -1,6 +1,9 @@
 package metadata
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 type Region struct {
 	Code string `json:"code"`
@@ -25,6 +28,8 @@ var regions = []struct {
 	{Region{"NL", "荷兰"}, []string{"🇳🇱", "荷兰", "荷蘭", "netherlands", "amsterdam"}},
 	{Region{"RU", "俄罗斯"}, []string{"🇷🇺", "俄罗斯", "俄羅斯", "russia", "moscow"}},
 	{Region{"IN", "印度"}, []string{"🇮🇳", "印度", "india", "mumbai"}},
+	{Region{"AR", "阿根廷"}, []string{"🇦🇷", "阿根廷", "argentina", "buenos aires"}},
+	{Region{"TR", "土耳其"}, []string{"🇹🇷", "土耳其", "turkey", "türkiye", "turkiye", "istanbul"}},
 }
 
 func Infer(name string) Region {
@@ -32,6 +37,20 @@ func Infer(name string) Region {
 	for _, candidate := range regions {
 		for _, term := range candidate.Terms {
 			if strings.Contains(value, strings.ToLower(term)) {
+				return candidate.Region
+			}
+		}
+	}
+	// Recognize standalone ISO codes in common custom-node names such as JP 01,
+	// HK-01 and US_1, while avoiding partial matches inside words (e.g. IN).
+	for _, token := range strings.FieldsFunc(strings.ToUpper(name), func(char rune) bool {
+		return !unicode.IsLetter(char) && !unicode.IsDigit(char)
+	}) {
+		if len(token) != 2 {
+			continue
+		}
+		for _, candidate := range regions {
+			if token == candidate.Code {
 				return candidate.Region
 			}
 		}

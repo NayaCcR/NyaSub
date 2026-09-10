@@ -31,7 +31,7 @@ func (s *Service) Replace(ctx context.Context, organizationID, nodeID string, in
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `DELETE FROM node_tag_relations WHERE node_id=$1`, nodeID); err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM node_tag_relations WHERE node_id=$1 AND tag_id IN (SELECT id FROM node_tags WHERE tag_key<>'group')`, nodeID); err != nil {
 		return err
 	}
 	seen := map[string]struct{}{}

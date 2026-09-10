@@ -28,18 +28,22 @@ type Scope struct {
 }
 
 type Query struct {
-	Search, SourceID, Protocol, Region, Tag string
-	Limit, Offset                           int
+	Search, SourceID, Protocol, Region, Tag, Group string
+	Limit, Offset                                  int
 }
 
 type Tag struct {
-	ID, Key, Value, Color string
+	ID    string `json:"id"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	Color string `json:"color"`
 }
 
 type Node struct {
 	ID            string     `json:"id"`
 	SourceID      string     `json:"source_id"`
 	SourceName    string     `json:"source_name"`
+	SourceType    string     `json:"source_type"`
 	Name          string     `json:"name"`
 	Protocol      string     `json:"protocol"`
 	Server        string     `json:"server"`
@@ -47,6 +51,9 @@ type Node struct {
 	RegionCode    string     `json:"region_code"`
 	RegionName    string     `json:"region_name"`
 	Tags          []Tag      `json:"tags"`
+	Groups        []string   `json:"groups"`
+	Enabled       bool       `json:"enabled"`
+	Overridden    bool       `json:"overridden"`
 	SourceVersion int64      `json:"source_version"`
 	LastSyncAt    *time.Time `json:"last_sync_at"`
 	LastSeenAt    *time.Time `json:"last_seen_at"`
@@ -65,19 +72,23 @@ type Page struct {
 	Regions   []Facet `json:"regions"`
 	Sources   []Facet `json:"sources"`
 	Tags      []Facet `json:"tags"`
+	Groups    []Facet `json:"groups"`
 }
 
 func (s *Service) List(ctx context.Context, scope Scope, query Query) (Page, error) {
-	base := `SELECT sn.id,ss.id,ss.name,sn.name,sn.protocol,sn.payload_ciphertext,sn.payload_nonce,sn.source_version,ss.last_sync_at,nh.last_seen_at
+	base := `SELECT sn.id,ss.id,ss.name,ss.source_type,sn.name,sn.protocol,
+		COALESCE(o.payload_ciphertext,sn.payload_ciphertext),COALESCE(o.payload_nonce,sn.payload_nonce),ss.content_version,ss.last_sync_at,nh.last_seen_at,
+		COALESCE(o.enabled,true),CASE WHEN o.node_id IS NOT NULL AND ss.source_type<>'manual' THEN true ELSE false END
 		FROM source_nodes sn
-		JOIN subscription_sources ss ON ss.id=sn.source_id AND ss.enabled AND ss.deleted_at IS NULL
+		JOIN subscription_sources ss ON ss.id=sn.source_id AND ss.deleted_at IS NULL
+		LEFT JOIN source_node_overrides o ON o.node_id=sn.id
 		LEFT JOIN node_history nh ON nh.source_id=sn.source_id AND nh.fingerprint=sn.fingerprint `
 	var rows *sql.Rows
 	var err error
 	if scope.Admin {
 		rows, err = s.DB.Query(ctx, base+`WHERE ss.organization_id=$1 ORDER BY ss.name,sn.position`, scope.OrganizationID)
 	} else {
-		rows, err = s.DB.Query(ctx, base+`JOIN user_source_assignments usa ON usa.source_id=ss.id WHERE usa.user_id=$1 ORDER BY ss.name,sn.position`, scope.UserID)
+		rows, err = s.DB.Query(ctx, base+`JOIN user_source_assignments usa ON usa.source_id=ss.id WHERE usa.user_id=$1 AND ss.organization_id=$2 AND ss.enabled AND COALESCE(o.enabled,true) ORDER BY ss.name,sn.position`, scope.UserID, scope.OrganizationID)
 	}
 	if err != nil {
 		return Page{}, err
@@ -87,7 +98,7 @@ func (s *Service) List(ctx context.Context, scope Scope, query Query) (Page, err
 		var item Node
 		var cipher, nonce []byte
 		var lastSync, lastSeen sql.NullTime
-		if err := rows.Scan(&item.ID, &item.SourceID, &item.SourceName, &item.Name, &item.Protocol, &cipher, &nonce, &item.SourceVersion, &lastSync, &lastSeen); err != nil {
+		if err := rows.Scan(&item.ID, &item.SourceID, &item.SourceName, &item.SourceType, &item.Name, &item.Protocol, &cipher, &nonce, &item.SourceVersion, &lastSync, &lastSeen, &item.Enabled, &item.Overridden); err != nil {
 			rows.Close()
 			return Page{}, err
 		}
@@ -102,10 +113,12 @@ func (s *Service) List(ctx context.Context, scope Scope, query Query) (Page, err
 			return Page{}, err
 		}
 		item.Server, item.Port = normalized.Server, normalized.Port
+		item.Name, item.Protocol = normalized.Name, normalized.Protocol
 		item.Name, item.SourceName = textutil.Clean(item.Name), textutil.Clean(item.SourceName)
 		region := metadata.Infer(item.Name)
 		item.RegionCode, item.RegionName = region.Code, region.Name
 		item.Tags = []Tag{}
+		item.Groups = []string{}
 		if lastSync.Valid {
 			item.LastSyncAt = &lastSync.Time
 		}
@@ -128,6 +141,11 @@ func (s *Service) List(ctx context.Context, scope Scope, query Query) (Page, err
 		items[index].Tags = tagsByNode[items[index].ID]
 		if items[index].Tags == nil {
 			items[index].Tags = []Tag{}
+		}
+		for _, tag := range items[index].Tags {
+			if tag.Key == "group" {
+				items[index].Groups = append(items[index].Groups, tag.Value)
+			}
 		}
 	}
 	page := buildFacets(items)
@@ -157,7 +175,7 @@ func (s *Service) loadTags(ctx context.Context, scope Scope) (map[string][]Tag, 
 	if scope.Admin {
 		rows, err = s.DB.Query(ctx, base+`WHERE ss.organization_id=$1 ORDER BY nt.tag_key,nt.tag_value`, scope.OrganizationID)
 	} else {
-		rows, err = s.DB.Query(ctx, base+`JOIN user_source_assignments usa ON usa.source_id=ss.id WHERE usa.user_id=$1 ORDER BY nt.tag_key,nt.tag_value`, scope.UserID)
+		rows, err = s.DB.Query(ctx, base+`JOIN user_source_assignments usa ON usa.source_id=ss.id WHERE usa.user_id=$1 AND ss.organization_id=$2 ORDER BY nt.tag_key,nt.tag_value`, scope.UserID, scope.OrganizationID)
 	}
 	if err != nil {
 		return nil, err
@@ -189,6 +207,18 @@ func matches(item Node, query Query) bool {
 	if query.Region != "" && item.RegionCode != query.Region {
 		return false
 	}
+	if query.Group != "" {
+		found := false
+		for _, group := range item.Groups {
+			if group == query.Group {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
 	if query.Tag != "" {
 		found := false
 		for _, tag := range item.Tags {
@@ -204,7 +234,7 @@ func matches(item Node, query Query) bool {
 }
 
 func buildFacets(items []Node) Page {
-	protocols, regions, sources, tags := map[string]Facet{}, map[string]Facet{}, map[string]Facet{}, map[string]Facet{}
+	protocols, regions, sources, tags, groups := map[string]Facet{}, map[string]Facet{}, map[string]Facet{}, map[string]Facet{}, map[string]Facet{}
 	for _, item := range items {
 		increment(protocols, item.Protocol, strings.ToUpper(item.Protocol))
 		increment(regions, item.RegionCode, item.RegionName)
@@ -212,8 +242,11 @@ func buildFacets(items []Node) Page {
 		for _, tag := range item.Tags {
 			increment(tags, tag.ID, tag.Key+":"+tag.Value)
 		}
+		for _, group := range item.Groups {
+			increment(groups, group, group)
+		}
 	}
-	return Page{Items: []Node{}, Protocols: facets(protocols), Regions: facets(regions), Sources: facets(sources), Tags: facets(tags)}
+	return Page{Items: []Node{}, Protocols: facets(protocols), Regions: facets(regions), Sources: facets(sources), Tags: facets(tags), Groups: facets(groups)}
 }
 
 func increment(values map[string]Facet, value, label string) {

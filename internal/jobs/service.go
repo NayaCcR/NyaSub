@@ -26,13 +26,27 @@ func (s *Service) Enqueue(ctx context.Context, userID, role, sourceID, ip string
 		return "", err
 	}
 	defer tx.Rollback(ctx)
-	if role != "admin" && role != "super_admin" {
+	admin := role == "admin" || role == "super_admin"
+	var allowed bool
+	condition := `EXISTS(SELECT 1 FROM user_source_assignments a WHERE a.source_id=ss.id AND a.user_id=$2)`
+	if admin {
+		condition = `EXISTS(SELECT 1 FROM organization_members om WHERE om.organization_id=ss.organization_id AND om.user_id=$2)`
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_sources ss WHERE ss.id=$1 AND ss.enabled AND ss.deleted_at IS NULL AND ss.source_type<>'manual' AND `+condition+`)`, sourceID, userID).Scan(&allowed); err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", errors.New("source is unavailable or is not authorized for synchronization")
+	}
+	if !admin {
 		var assigned bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_source_assignments WHERE user_id=$1 AND source_id=$2)`, userID, sourceID).Scan(&assigned); err != nil || !assigned {
 			return "", errors.New("source is not assigned")
 		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, userID); err != nil {
-			return "", err
+		if s.DB.Dialect == "postgres" {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, userID); err != nil {
+				return "", err
+			}
 		}
 	}
 	var existingJob string
@@ -43,13 +57,17 @@ func (s *Service) Enqueue(ctx context.Context, userID, role, sourceID, ip string
 	if !errors.Is(err, database.ErrNoRows) {
 		return "", err
 	}
-	if role != "admin" && role != "super_admin" {
+	if !admin {
 		var count int
-		var latest *time.Time
-		if err := tx.QueryRow(ctx, `SELECT count(*),max(requested_at) FROM refresh_logs WHERE user_id=$1 AND requested_at>now()-interval '24 hours' AND status='accepted'`, userID).Scan(&count, &latest); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM refresh_logs WHERE user_id=$1 AND requested_at>now()-interval '24 hours' AND status='accepted'`, userID).Scan(&count); err != nil {
 			return "", err
 		}
-		if count >= 3 || (latest != nil && time.Since(*latest) < 10*time.Minute) {
+		var latest time.Time
+		err := tx.QueryRow(ctx, `SELECT requested_at FROM refresh_logs WHERE user_id=$1 AND status='accepted' ORDER BY requested_at DESC LIMIT 1`, userID).Scan(&latest)
+		if err != nil && !errors.Is(err, database.ErrNoRows) {
+			return "", err
+		}
+		if count >= 3 || (!latest.IsZero() && time.Since(latest) < 10*time.Minute) {
 			return "", ErrRateLimited
 		}
 	}
@@ -119,7 +137,7 @@ func (s *Service) enqueueDue(ctx context.Context) {
 	_, _ = s.DB.Exec(ctx, `
 		INSERT INTO sync_jobs(source_id,origin)
 		SELECT id,'scheduled' FROM subscription_sources
-		WHERE enabled AND deleted_at IS NULL AND (last_attempt_at IS NULL OR last_attempt_at<now()-interval '24 hours')
+		WHERE enabled AND deleted_at IS NULL AND source_type<>'manual' AND (last_attempt_at IS NULL OR last_attempt_at<now()-interval '24 hours')
 		ON CONFLICT(source_id) WHERE status IN ('pending','running') DO NOTHING`)
 }
 

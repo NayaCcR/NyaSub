@@ -24,6 +24,7 @@ import (
 	"github.com/nayaccr/nyasub/internal/integration/subconverter"
 	"github.com/nayaccr/nyasub/internal/jobs"
 	"github.com/nayaccr/nyasub/internal/provider"
+	"github.com/nayaccr/nyasub/internal/rules"
 	"github.com/nayaccr/nyasub/internal/setup"
 	"github.com/nayaccr/nyasub/internal/source"
 	"github.com/nayaccr/nyasub/internal/subscription"
@@ -178,7 +179,13 @@ func createAdmin(ctx context.Context, db *database.DB, username, password string
 	var orgID string
 	err = tx.QueryRow(ctx, `SELECT id FROM organizations ORDER BY created_at LIMIT 1`).Scan(&orgID)
 	if err != nil {
+		if !errors.Is(err, database.ErrNoRows) {
+			return err
+		}
 		if err = tx.QueryRow(ctx, `INSERT INTO organizations(name,owner_id) VALUES('Default', $1) RETURNING id`, userID).Scan(&orgID); err != nil {
+			return err
+		}
+		if err = rules.SeedDefault(ctx, tx, orgID); err != nil {
 			return err
 		}
 	}

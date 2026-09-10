@@ -130,11 +130,15 @@ func (s *Service) Sync(ctx context.Context, sourceID string) (result SyncResult,
 	defer func() { result.Duration = time.Since(started) }()
 	var cipher, nonce []byte
 	var enabled bool
-	if err = s.DB.QueryRow(ctx, `SELECT url_ciphertext,url_nonce,enabled FROM subscription_sources WHERE id=$1 AND deleted_at IS NULL`, sourceID).Scan(&cipher, &nonce, &enabled); err != nil {
+	var kind string
+	if err = s.DB.QueryRow(ctx, `SELECT url_ciphertext,url_nonce,enabled,source_type FROM subscription_sources WHERE id=$1 AND deleted_at IS NULL`, sourceID).Scan(&cipher, &nonce, &enabled, &kind); err != nil {
 		return result, err
 	}
 	if !enabled {
 		return result, errors.New("source is disabled")
+	}
+	if kind == "manual" {
+		return result, errors.New("manual sources do not need synchronization")
 	}
 	rawURL, err := s.Box.Decrypt(cipher, nonce, []byte("source-url:"+sourceID))
 	if err != nil {
@@ -173,10 +177,11 @@ func (s *Service) Sync(ctx context.Context, sourceID string) (result SyncResult,
 		result.ErrorCode = "parse_failed"
 		return result, err
 	}
-	info, err := parser.ParseUserInfo(response.Header.Get("Subscription-Userinfo"))
-	if err != nil {
+	info, infoErr := parser.ParseUserInfo(strings.Join(response.Header.Values("Subscription-Userinfo"), ";"))
+	if infoErr != nil {
+		// Accounting metadata is optional. A broken header must not discard
+		// valid nodes, or replace the last usable traffic snapshot.
 		result.ErrorCode = "userinfo_invalid"
-		return result, err
 	}
 	result.NodeCount = len(nodes)
 	tx, err := s.DB.Begin(ctx)
@@ -184,8 +189,9 @@ func (s *Service) Sync(ctx context.Context, sourceID string) (result SyncResult,
 		return result, err
 	}
 	defer tx.Rollback(ctx)
+	syncedAt := time.Now().UTC()
 	var version int64
-	if err = tx.QueryRow(ctx, `UPDATE subscription_sources SET content_version=content_version+1,last_sync_at=now(),last_attempt_at=now(),updated_at=now() WHERE id=$1 RETURNING content_version`, sourceID).Scan(&version); err != nil {
+	if err = tx.QueryRow(ctx, `UPDATE subscription_sources SET content_version=content_version+1,last_sync_at=$2,last_attempt_at=$2,updated_at=$2 WHERE id=$1 RETURNING content_version`, sourceID, syncedAt).Scan(&version); err != nil {
 		return result, err
 	}
 	for position, node := range nodes {
@@ -217,21 +223,14 @@ func (s *Service) Sync(ctx context.Context, sourceID string) (result SyncResult,
 	if _, err = tx.Exec(ctx, `DELETE FROM source_nodes WHERE source_id=$1 AND source_version<>$2`, sourceID, version); err != nil {
 		return result, err
 	}
-	upload, err := safeInt(info.Upload)
-	if err != nil {
-		return result, err
-	}
-	download, err := safeInt(info.Download)
-	if err != nil {
-		return result, err
-	}
-	total, err := safeInt(info.Total)
-	if err != nil {
-		return result, err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO subscription_stats(source_id,upload,download,total,expire_at,updated_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(source_id) DO UPDATE SET upload=EXCLUDED.upload,download=EXCLUDED.download,total=EXCLUDED.total,expire_at=EXCLUDED.expire_at,updated_at=now()`, sourceID, upload, download, total, info.Expire)
-	if err != nil {
-		return result, err
+	if infoErr == nil && info.HasStats() {
+		upload, _ := safeInt(info.Upload)
+		download, _ := safeInt(info.Download)
+		total, _ := safeInt(info.Total)
+		_, err = tx.Exec(ctx, `INSERT INTO subscription_stats(source_id,upload,download,total,expire_at,updated_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(source_id) DO UPDATE SET upload=EXCLUDED.upload,download=EXCLUDED.download,total=EXCLUDED.total,expire_at=EXCLUDED.expire_at,updated_at=EXCLUDED.updated_at`, sourceID, upload, download, total, info.Expire, syncedAt)
+		if err != nil {
+			return result, err
+		}
 	}
 	err = tx.Commit(ctx)
 	return result, err
@@ -269,6 +268,6 @@ func defaultString(value, fallback string) string {
 }
 
 func (s *Service) MarkAttemptFailed(ctx context.Context, sourceID string) {
-	_, _ = s.DB.Exec(ctx, `UPDATE subscription_sources SET last_attempt_at=now() WHERE id=$1`, sourceID)
+	_, _ = s.DB.Exec(ctx, `UPDATE subscription_sources SET last_attempt_at=$2 WHERE id=$1`, sourceID, time.Now().UTC())
 }
 func IsNotFound(err error) bool { return errors.Is(err, database.ErrNoRows) }

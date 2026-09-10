@@ -41,35 +41,15 @@ func (s *Server) adminSourcesList(w http.ResponseWriter, r *http.Request) {
 	if !s.require(w, r, "subscription_manage") {
 		return
 	}
-	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
-	rows, err := s.DB.Query(r.Context(), `SELECT ss.id,ss.name,ss.remark,ss.source_type,ss.enabled,ss.content_version,ss.last_sync_at,ss.last_attempt_at,count(sn.id),st.upload,st.download,st.total,st.expire_at,CASE WHEN NOT ss.enabled THEN 'disabled' WHEN ss.last_attempt_at>ss.last_sync_at THEN 'error' WHEN st.expire_at<=now() OR st.total-st.upload-st.download<=0 THEN 'error' WHEN st.expire_at<=now()+interval '7 days' OR st.total-st.upload-st.download<=st.total/10 THEN 'warning' WHEN ss.last_sync_at IS NULL THEN 'unknown' ELSE 'healthy' END FROM subscription_sources ss LEFT JOIN source_nodes sn ON sn.source_id=ss.id LEFT JOIN subscription_stats st ON st.source_id=ss.id WHERE ss.organization_id=$1 AND ss.deleted_at IS NULL GROUP BY ss.id,st.source_id ORDER BY ss.name`, org)
+	org, err := s.organizationID(r.Context(), currentUser(r).ID)
+	if err != nil {
+		problem(w, 500, "organization not found")
+		return
+	}
+	items, err := source.ListForOrganization(r.Context(), s.DB, org)
 	if err != nil {
 		problem(w, 500, "could not load sources")
 		return
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id, name, remark, kind, status string
-		var enabled bool
-		var version int64
-		var lastSync, lastAttempt, expire sql.NullTime
-		var count int
-		var upload, download, total sql.NullInt64
-		if err := rows.Scan(&id, &name, &remark, &kind, &enabled, &version, &lastSync, &lastAttempt, &count, &upload, &download, &total, &expire, &status); err != nil {
-			problem(w, 500, "could not load sources")
-			return
-		}
-		name, remark = textutil.Clean(name), textutil.Clean(remark)
-		var remaining any
-		if total.Valid && upload.Valid && download.Valid {
-			value := total.Int64 - upload.Int64 - download.Int64
-			if value < 0 {
-				value = 0
-			}
-			remaining = value
-		}
-		items = append(items, map[string]any{"id": id, "name": name, "remark": remark, "type": kind, "enabled": enabled, "content_version": version, "last_sync_at": lastTime(lastSync), "last_attempt_at": lastTime(lastAttempt), "node_count": count, "upload": nullInt64(upload), "download": nullInt64(download), "total": nullInt64(total), "remaining": remaining, "expire_at": lastTime(expire), "status": status, "url_configured": true})
 	}
 	writeJSON(w, 200, items)
 }
@@ -81,6 +61,10 @@ func (s *Server) adminSourcesCreate(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
+	if in.Type == "manual" {
+		problem(w, 400, "use the independent node editor to create a manual source")
+		return
+	}
 	in.Name, in.Remark = textutil.Clean(in.Name), textutil.Clean(in.Remark)
 	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
 	id, err := s.Sources.Create(r.Context(), source.CreateInput{OrganizationID: org, CreatorID: currentUser(r).ID, Name: in.Name, Remark: in.Remark, URL: in.URL, Type: in.Type})
@@ -89,7 +73,22 @@ func (s *Server) adminSourcesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "source.create", "subscription_source", id, map[string]string{"name": in.Name})
-	writeJSON(w, 201, map[string]string{"id": id})
+	result := map[string]string{"id": id, "sync_status": "disabled"}
+	if in.Enabled != nil && !*in.Enabled {
+		if _, err := s.DB.Exec(r.Context(), `UPDATE subscription_sources SET enabled=false WHERE id=$1`, id); err != nil {
+			problem(w, 500, "source created but could not be disabled")
+			return
+		}
+	} else {
+		user := currentUser(r)
+		job, err := s.Jobs.Enqueue(r.Context(), user.ID, user.Role, id, clientIP(r))
+		if err != nil {
+			result["sync_status"], result["sync_error"] = "failed", "订阅源已保存，但自动同步未能排队，请重试同步。"
+		} else {
+			result["sync_status"], result["job_id"] = "pending", job
+		}
+	}
+	writeJSON(w, 201, result)
 }
 func (s *Server) adminSourcesUpdate(w http.ResponseWriter, r *http.Request) {
 	if !s.require(w, r, "subscription_manage") {
@@ -101,6 +100,15 @@ func (s *Server) adminSourcesUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Name, in.Remark = textutil.Clean(in.Name), textutil.Clean(in.Remark)
 	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
+	var existingType string
+	if err := s.DB.QueryRow(r.Context(), `SELECT source_type FROM subscription_sources WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL`, r.PathValue("id"), org).Scan(&existingType); err != nil {
+		problem(w, 404, "source not found")
+		return
+	}
+	if (existingType == "manual" && (in.URL != "" || (in.Type != "" && in.Type != "manual"))) || (existingType != "manual" && in.Type == "manual") {
+		problem(w, 400, "manual sources cannot be converted to or from remote subscriptions")
+		return
+	}
 	tag, err := s.DB.Exec(r.Context(), `UPDATE subscription_sources SET name=COALESCE(NULLIF($3,''),name),remark=$4,source_type=COALESCE(NULLIF($5,''),source_type),enabled=COALESCE($6,enabled),updated_at=now() WHERE id=$1 AND organization_id=$2 AND deleted_at IS NULL`, r.PathValue("id"), org, in.Name, in.Remark, in.Type, in.Enabled)
 	if err != nil || database.RowsAffected(tag) == 0 {
 		problem(w, 404, "source not found")
