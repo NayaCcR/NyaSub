@@ -24,8 +24,15 @@ export type CatalogSnapshot = { url: string; fetched_at: string; catalog: RuleCa
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === "object" && !Array.isArray(value); }
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
 function string(value: unknown, label: string, max = 2048): string {
-  if (typeof value !== "string" || !value.trim() || value.length > max || /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${label}缺失或格式无效。`);
+  if (typeof value !== "string" || !value.trim() || value.length > max || hasControlChar(value)) throw new Error(`${label}缺失或格式无效。`);
   return value.trim();
 }
 function date(value: unknown, label: string): string {
@@ -128,9 +135,8 @@ async function fetchJSON(url: string, limit: number): Promise<{ data: unknown; u
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    for (let step = await reader.read(); !step.done; step = await reader.read()) {
+      const value = step.value;
       size += value.byteLength;
       if (size > limit) { await reader.cancel(); throw new Error("在线文件超出大小限制。"); }
       chunks.push(value);

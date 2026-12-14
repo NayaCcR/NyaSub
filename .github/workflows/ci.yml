@@ -25,7 +25,6 @@ jobs:
         working-directory: web
     env:
       CI: true
-      NEXT_TELEMETRY_DISABLED: "1"
       NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -47,4 +46,5 @@ jobs:
       - run: pnpm lint
       - run: pnpm test:rules
       - run: pnpm test:catalog
+      - run: pnpm test:probes
       - run: pnpm build

@@ -1,21 +1,121 @@
+# ==============================================================================
+# NyaSub 配置文件示例 (config.example.yaml)
+#
+# 提示：
+# 1. 首次部署若不放置 config.yaml（或数据库与密钥留空），启动后会自动进入
+#    http://127.0.0.1:8080/setup 网页安装向导，提交后自动生成结构化分行的 config.yaml。
+# 2. 密码支持包含 @ : / # ? 等任意特殊字符，程序内部会自动安全编码，无需手动转义。
+# 3. 环境变量 (NYASUB_*) 优先级高于此文件，也可把敏感密码单独放在环境变量中。
+# ==============================================================================
+
 http:
+  # HTTP 监听地址：
+  # - ":8080"           监听所有网卡的 8080 端口（适合直接访问或容器内）
+  # - "127.0.0.1:8080"  仅监听本机回环（推荐配合宿主机 Nginx / Caddy 反向代理）
   address: ":8080"
+  # 面板对外公开访问根地址（不带末尾斜杠），用于生成客户端订阅链接及 SubConverter 桥接回调
   public_base_url: "https://sub.example.com"
   read_timeout: "15s"
   write_timeout: "45s"
+
 database:
+  # 数据库驱动：可选 "postgres" | "mysql" | "sqlite"
   driver: postgres
+
+  # --- [方式 A] PostgreSQL / MySQL 分行配置 ---
+  host: "127.0.0.1"
+  port: 5432                # postgres 默认 5432；切换为 mysql 时改为 3306
+  name: "nyasub"            # 数据库名称
+  user: "nyasub"            # 数据库用户名
+  password: "change-me"     # 数据库密码（支持任意特殊字符）
+
+  # PostgreSQL 专用项（driver: postgres 时生效）：
+  # 可选 "disable"（本机/内网无 TLS） | "require"（加密连接） | "verify-full"（严格证书校验）
+  ssl_mode: "disable"
+
+  # MySQL / MariaDB 专用项（driver: mysql 时生效，程序会自动开启 tcp 与 parseTime=true）：
+  # charset: "utf8mb4"
+  # timezone: "Local"
+
+  # --- [方式 B] SQLite 配置（当 driver: sqlite 时只需填 path，上方 host/port/user 等可删去） ---
+  # driver: sqlite
+  # path: "./data/nyasub.db"
+
+  # 可选附加连接参数（如 "connect_timeout=5"，一般留空即可）
+  params: ""
+
+  # 最大数据库连接池大小（对 postgres / mysql 生效；sqlite 内部固定单连接串行写入以避免锁竞争）
   max_connections: 10
+
+security:
+  # 主加密密钥（必填，用于 AES-256-GCM 加密上游订阅 URL、节点凭据、API Key 与转换缓存正文）：
+  # 支持 32 字节密钥的 64 位 Hex、43 位 Base64URL 或 44 位标准 Base64 编码。
+  # 可用命令生成：openssl rand -hex 32
+  master_key: ""
+  # 会话与 Cookie 密钥（必填，非空随机高熵字符串即可，同样可用 openssl rand -hex 32 生成）：
+  cookie_key: ""
+  # 是否为 Session / CSRF Cookie 附加 Secure 属性（HTTPS 生产环境请设为 true，纯 HTTP 本地调试设为 false）
+  secure_cookies: true
+
 redis:
+  # 可选辅助组件（非主数据库，关闭时完全不依赖 Redis）
   enabled: false
-  url: "redis://127.0.0.1:6379/0"
+  host: "127.0.0.1"
+  port: 6379
+  username: ""              # Redis 6+ ACL 用户名（常规默认留空即可）
+  password: ""              # 无密码留空
+  db: 0
+
 sync:
+  # 上游订阅源定时自动同步 Cron 表达式（标准 5 段：分 时 日 月 周）
   cron: "0 0 * * *"
   timezone: "Asia/Shanghai"
+  # 后台订阅同步 Worker 并发数
   concurrent: 2
+
 cache:
+  # 订阅转换结果新鲜期（期内直接命中加密缓存返回）
   fresh_for: "10m"
+  # 上游或转换器临时故障时允许兜底返回陈旧缓存的最长有效期
   stale_for: "72h"
 
-# Secrets belong in environment variables:
-# NYASUB_DATABASE_DRIVER, NYASUB_DATABASE_URL, NYASUB_REDIS_URL, NYASUB_MASTER_KEY, NYASUB_COOKIE_KEY
+probe:
+  # 节点真实延迟与下载测速所用的 Mihomo 核心路径：
+  # 留空时自动依次查找 data/tools/mihomo(.exe) 与系统 PATH 中的 mihomo（仅 Ping / TCPing 不需要此核心）
+  core_path: ""
+  # 测速临时运行工作目录
+  work_dir: "data/probes"
+
+# ==============================================================================
+# 支持覆盖对应配置项的环境变量清单（同时向下兼容 NYASUB_DATABASE_URL / NYASUB_REDIS_URL）：
+#   NYASUB_HTTP_ADDRESS        -> http.address
+#   NYASUB_PUBLIC_BASE_URL     -> http.public_base_url
+#   NYASUB_DATABASE_DRIVER     -> database.driver
+#   NYASUB_DATABASE_HOST       -> database.host
+#   NYASUB_DATABASE_PORT       -> database.port
+#   NYASUB_DATABASE_NAME       -> database.name
+#   NYASUB_DATABASE_USER       -> database.user
+#   NYASUB_DATABASE_PASSWORD   -> database.password
+#   NYASUB_DATABASE_SSL_MODE   -> database.ssl_mode
+#   NYASUB_DATABASE_CHARSET    -> database.charset
+#   NYASUB_DATABASE_TIMEZONE   -> database.timezone
+#   NYASUB_DATABASE_PATH       -> database.path
+#   NYASUB_DATABASE_PARAMS     -> database.params
+#   NYASUB_MAX_CONNECTIONS     -> database.max_connections
+#   NYASUB_MASTER_KEY          -> security.master_key
+#   NYASUB_COOKIE_KEY          -> security.cookie_key
+#   NYASUB_SECURE_COOKIES      -> security.secure_cookies (true / false)
+#   NYASUB_REDIS_ENABLED       -> redis.enabled (true / false)
+#   NYASUB_REDIS_HOST          -> redis.host
+#   NYASUB_REDIS_PORT          -> redis.port
+#   NYASUB_REDIS_USERNAME      -> redis.username
+#   NYASUB_REDIS_PASSWORD      -> redis.password
+#   NYASUB_REDIS_DB            -> redis.db
+#   NYASUB_SYNC_CRON           -> sync.cron
+#   NYASUB_TIMEZONE            -> sync.timezone
+#   NYASUB_CACHE_FRESH_FOR     -> cache.fresh_for
+#   NYASUB_CACHE_STALE_FOR     -> cache.stale_for
+#   NYASUB_PROBE_CORE_PATH     -> probe.core_path
+#   NYASUB_PROBE_WORK_DIR      -> probe.work_dir
+#   NYASUB_WEB_ROOT            -> 前端静态目录路径（默认 web/out）
+# ==============================================================================

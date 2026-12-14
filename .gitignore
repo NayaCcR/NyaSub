@@ -14,6 +14,8 @@
 # Local configuration and secrets
 /.env
 /config.yaml
+/config.yaml.*
+/config.yamlgo
 
 # Editors and OS
 .DS_Store
@@ -23,3 +25,8 @@ Thumbs.db
 .gocache/
 .gomodcache/
 .runtime/
+/data/*.db
+/data/*.db-*
+/data/*.sqlite*
+/data/probes/
+/data/tools/

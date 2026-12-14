@@ -23,10 +23,13 @@ import (
 	"github.com/nayaccr/nyasub/internal/integration/shlink"
 	"github.com/nayaccr/nyasub/internal/integration/subconverter"
 	"github.com/nayaccr/nyasub/internal/jobs"
+	"github.com/nayaccr/nyasub/internal/nodes/manage"
+	"github.com/nayaccr/nyasub/internal/nodes/probe"
 	"github.com/nayaccr/nyasub/internal/provider"
 	"github.com/nayaccr/nyasub/internal/rules"
 	"github.com/nayaccr/nyasub/internal/setup"
 	"github.com/nayaccr/nyasub/internal/source"
+	"github.com/nayaccr/nyasub/internal/source/normalize"
 	"github.com/nayaccr/nyasub/internal/subscription"
 )
 
@@ -120,6 +123,19 @@ func serve(cfg config.Config, db *database.DB, box *appcrypto.Box, configPath st
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	sources := source.NewService(db, box)
+	probeEngine := probe.NewEngine(probe.EngineConfig{CorePath: cfg.Probe.CorePath, WorkDir: cfg.Probe.WorkDir})
+	nodeManager := &manage.Service{DB: db, Box: box}
+	nodeProbes := probe.NewService(func(ctx context.Context, org, id string) (normalize.Node, error) {
+		detail, err := nodeManager.Get(ctx, org, id)
+		if err != nil {
+			return normalize.Node{}, err
+		}
+		if !detail.Enabled {
+			return normalize.Node{}, errors.New("node is disabled")
+		}
+		return detail.Node, nil
+	}, probeEngine)
+	defer nodeProbes.Close()
 	jobService := &jobs.Service{DB: db, Sources: sources}
 	registry := provider.NewRegistry()
 	push := nyasubconverter.New()
@@ -138,6 +154,8 @@ func serve(cfg config.Config, db *database.DB, box *appcrypto.Box, configPath st
 		redis = redisclient.New(cfg.Redis.URL)
 	}
 	serverAPI := &api.Server{DB: db, Box: box, Sessions: &auth.Sessions{DB: db, Box: box}, Subscriptions: subscriptions, Sources: sources, Jobs: jobService, Providers: registry, SubConverter: sub, Shlink: shlink.New(), PublicBaseURL: cfg.HTTP.PublicBaseURL, SecureCookies: cfg.Security.SecureCookies, WebRoot: webRoot, Logger: slog.Default(), Config: cfg, ConfigPath: configPath, Redis: redis}
+	serverAPI.NodeProbes = nodeProbes
+	serverAPI.ProbeEngine = probeEngine
 	httpServer := &http.Server{Addr: cfg.HTTP.Address, Handler: serverAPI.Handler(), ReadTimeout: cfg.HTTP.ReadTimeout, WriteTimeout: cfg.HTTP.WriteTimeout, IdleTimeout: 60 * time.Second}
 	for worker := 0; worker < cfg.Sync.Concurrent; worker++ {
 		go jobService.Run(ctx)

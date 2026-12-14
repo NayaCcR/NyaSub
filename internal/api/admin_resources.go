@@ -255,9 +255,22 @@ func (s *Server) adminUsersUpdate(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "invalid role")
 		return
 	}
+	if in.Status != "" && in.Status != "active" && in.Status != "disabled" {
+		problem(w, 400, "invalid status")
+		return
+	}
 	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
-	tag, err := s.DB.Exec(r.Context(), `UPDATE users u SET username=COALESCE(NULLIF($3,''),username),role=COALESCE(NULLIF($4,'')::user_role,role),status=COALESCE(NULLIF($5,'')::user_status,status),updated_at=now() FROM organization_members om WHERE u.id=$1 AND om.user_id=u.id AND om.organization_id=$2`, r.PathValue("id"), org, in.Username, in.Role, in.Status)
-	if err != nil || database.RowsAffected(tag) == 0 {
+	targetID := r.PathValue("id")
+	if targetID == currentUser(r).ID && in.Status == "disabled" {
+		problem(w, 400, "you cannot disable your own account")
+		return
+	}
+	tag, err := s.DB.Exec(r.Context(), `UPDATE users SET username=COALESCE(NULLIF($3,''),username),role=COALESCE(NULLIF($4,'')::user_role,role),status=COALESCE(NULLIF($5,'')::user_status,status),updated_at=now() WHERE id=$1 AND EXISTS(SELECT 1 FROM organization_members om WHERE om.user_id=users.id AND om.organization_id=$2)`, targetID, org, in.Username, in.Role, in.Status)
+	if err != nil {
+		problem(w, 400, "could not update user")
+		return
+	}
+	if database.RowsAffected(tag) == 0 {
 		problem(w, 404, "user not found")
 		return
 	}
@@ -267,10 +280,20 @@ func (s *Server) adminUsersUpdate(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, hashErr.Error())
 			return
 		}
-		_, _ = s.DB.Exec(r.Context(), `UPDATE users SET password_hash=$2 WHERE id=$1`, r.PathValue("id"), hash)
+		if _, err := s.DB.Exec(r.Context(), `UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1`, targetID, hash); err != nil {
+			problem(w, 500, "could not update password")
+			return
+		}
 	}
-	_, _ = s.DB.Exec(r.Context(), `UPDATE organization_members SET role=(SELECT role FROM users WHERE id=$2) WHERE organization_id=$1 AND user_id=$2`, org, r.PathValue("id"))
-	s.audit(r, "user.update", "user", r.PathValue("id"), nil)
+	_, _ = s.DB.Exec(r.Context(), `UPDATE organization_members SET role=(SELECT role FROM users WHERE id=$2) WHERE organization_id=$1 AND user_id=$2`, org, targetID)
+	if in.Password != "" || in.Status == "disabled" {
+		if s.Sessions != nil {
+			_ = s.Sessions.RevokeUserSessions(r.Context(), targetID, "")
+		} else {
+			_, _ = s.DB.Exec(r.Context(), `DELETE FROM sessions WHERE user_id=$1`, targetID)
+		}
+	}
+	s.audit(r, "user.update", "user", targetID, nil)
 	w.WriteHeader(204)
 }
 func (s *Server) adminUsersSources(w http.ResponseWriter, r *http.Request) {
@@ -422,11 +445,56 @@ func (s *Server) adminShortlinksCreate(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, "integration.create", "shortlink_provider", id, map[string]string{"name": in.Name})
 	writeJSON(w, 201, map[string]string{"id": id})
 }
+func (s *Server) adminShortlinksUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.require(w, r, "integration_manage") {
+		return
+	}
+	var in shortlinkInput
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	in.Name = textutil.Clean(in.Name)
+	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
+	id := r.PathValue("id")
+	tag, err := s.DB.Exec(r.Context(), `UPDATE shortlink_providers SET name=COALESCE(NULLIF($3,''),name),endpoint=COALESCE(NULLIF($4,''),endpoint),enabled=COALESCE($5,enabled),updated_at=now() WHERE id=$1 AND organization_id=$2`, id, org, in.Name, in.Endpoint, in.Enabled)
+	if err != nil || database.RowsAffected(tag) == 0 {
+		problem(w, 404, "integration not found")
+		return
+	}
+	if in.APIKey != "" {
+		cipher, nonce, encryptErr := s.Box.Encrypt([]byte(in.APIKey), []byte("shortlink-api-key:"+id))
+		if encryptErr != nil {
+			problem(w, 500, "could not encrypt API key")
+			return
+		}
+		if _, err := s.DB.Exec(r.Context(), `UPDATE shortlink_providers SET api_key_ciphertext=$3,api_key_nonce=$4,updated_at=now() WHERE id=$1 AND organization_id=$2`, id, org, cipher, nonce); err != nil {
+			problem(w, 500, "could not update API key")
+			return
+		}
+	}
+	s.audit(r, "integration.update", "shortlink_provider", id, nil)
+	w.WriteHeader(204)
+}
+func (s *Server) adminShortlinksDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.require(w, r, "integration_manage") {
+		return
+	}
+	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
+	id := r.PathValue("id")
+	tag, err := s.DB.Exec(r.Context(), `DELETE FROM shortlink_providers WHERE id=$1 AND organization_id=$2`, id, org)
+	if err != nil || database.RowsAffected(tag) == 0 {
+		problem(w, 404, "integration not found")
+		return
+	}
+	s.audit(r, "integration.delete", "shortlink_provider", id, nil)
+	w.WriteHeader(204)
+}
 func (s *Server) adminShortlinksTest(w http.ResponseWriter, r *http.Request) {
 	if !s.require(w, r, "integration_manage") {
 		return
 	}
-	endpoint, key, err := s.loadShortlink(r.Context(), r.PathValue("id"))
+	org, _ := s.organizationID(r.Context(), currentUser(r).ID)
+	endpoint, key, err := s.loadShortlinkForOrg(r.Context(), r.PathValue("id"), org)
 	if err != nil {
 		problem(w, 404, "integration not found")
 		return
@@ -435,7 +503,7 @@ func (s *Server) adminShortlinksTest(w http.ResponseWriter, r *http.Request) {
 	if err = s.Shlink.Test(r.Context(), endpoint, key); err != nil {
 		status = "unavailable"
 	}
-	_, _ = s.DB.Exec(r.Context(), `UPDATE shortlink_providers SET status=$2,last_tested_at=now() WHERE id=$1`, r.PathValue("id"), status)
+	_, _ = s.DB.Exec(r.Context(), `UPDATE shortlink_providers SET status=$2,last_tested_at=now() WHERE id=$1 AND organization_id=$3`, r.PathValue("id"), status, org)
 	if err != nil {
 		problem(w, 502, "Shlink test failed")
 		return
@@ -470,6 +538,16 @@ func (s *Server) loadShortlink(ctx context.Context, id string) (string, string, 
 	var endpoint string
 	var cipher, nonce []byte
 	err := s.DB.QueryRow(ctx, `SELECT endpoint,api_key_ciphertext,api_key_nonce FROM shortlink_providers WHERE id=$1 AND enabled`, id).Scan(&endpoint, &cipher, &nonce)
+	if err != nil {
+		return "", "", err
+	}
+	plain, err := s.Box.Decrypt(cipher, nonce, []byte("shortlink-api-key:"+id))
+	return endpoint, string(plain), err
+}
+func (s *Server) loadShortlinkForOrg(ctx context.Context, id, org string) (string, string, error) {
+	var endpoint string
+	var cipher, nonce []byte
+	err := s.DB.QueryRow(ctx, `SELECT endpoint,api_key_ciphertext,api_key_nonce FROM shortlink_providers WHERE id=$1 AND organization_id=$2`, id, org).Scan(&endpoint, &cipher, &nonce)
 	if err != nil {
 		return "", "", err
 	}

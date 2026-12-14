@@ -15,7 +15,7 @@ internal/rules/      Rule Template 执行引擎
 internal/subscription/ Token、Profile 和转换缓存
 internal/provider/   Provider 注册和健康监控
 internal/integration/外部 Provider、Redis、Shlink
-web/                 Next.js 前端
+web/                 Vite + React + TanStack + NyaStack 前端
 migrations/          数据库迁移
 api/openapi.yaml     API 契约
 ```
@@ -27,8 +27,9 @@ go test ./cmd/... ./internal/...
 go run ./cmd/nyasub serve --config config.yaml
 
 cd web
-npm run typecheck
-npm run build
+pnpm typecheck
+pnpm lint
+pnpm build
 ```
 
 ## 代码约定

@@ -28,8 +28,60 @@ type Server struct {
 	mu         sync.RWMutex
 }
 type request struct {
-	Driver, URL, RedisURL, PublicBaseURL, Username, Password string
-	RedisEnabled                                             bool
+	Driver        string `json:"driver"`
+	URL           string `json:"url"`
+	DBHost        string `json:"db_host"`
+	DBPort        int    `json:"db_port"`
+	DBName        string `json:"db_name"`
+	DBUser        string `json:"db_user"`
+	DBPassword    string `json:"db_password"`
+	DBSSLMode     string `json:"db_ssl_mode"`
+	DBPath        string `json:"db_path"`
+	RedisEnabled  bool   `json:"redis_enabled"`
+	RedisURL      string `json:"redis_url"`
+	RedisHost     string `json:"redis_host"`
+	RedisPort     int    `json:"redis_port"`
+	RedisPassword string `json:"redis_password"`
+	RedisDB       int    `json:"redis_db"`
+	PublicBaseURL string `json:"public_base_url"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+}
+
+func (in request) toDatabaseConfig(maxConns int32) config.Database {
+	dbCfg := config.Database{
+		Driver:   strings.ToLower(strings.TrimSpace(in.Driver)),
+		Host:     strings.TrimSpace(in.DBHost),
+		Port:     in.DBPort,
+		Name:     strings.TrimSpace(in.DBName),
+		User:     strings.TrimSpace(in.DBUser),
+		Password: in.DBPassword,
+		SSLMode:  strings.TrimSpace(in.DBSSLMode),
+		Path:     strings.TrimSpace(in.DBPath),
+		URL:      strings.TrimSpace(in.URL),
+		MaxConns: maxConns,
+	}
+	if strings.EqualFold(dbCfg.Driver, "sqlite") && dbCfg.Path == "" && dbCfg.URL == "" {
+		dbCfg.Path = "./data/nyasub.db"
+	}
+	dbCfg.HydrateFieldsFromURL()
+	dbCfg.SyncURL()
+	return dbCfg
+}
+
+func (in request) toRedisConfig() config.Redis {
+	rCfg := config.Redis{
+		Enabled:  in.RedisEnabled,
+		Host:     strings.TrimSpace(in.RedisHost),
+		Port:     in.RedisPort,
+		Password: in.RedisPassword,
+		DB:       in.RedisDB,
+		URL:      strings.TrimSpace(in.RedisURL),
+	}
+	rCfg.HydrateFieldsFromURL()
+	rCfg.SyncURL()
+	rCfg.Enabled = in.RedisEnabled && rCfg.URL != ""
+	return rCfg
 }
 
 func (s *Server) Handler() http.Handler {
@@ -54,19 +106,17 @@ func (s *Server) test(w http.ResponseWriter, r *http.Request) {
 	}
 	var in request
 	if !decode(r, &in) {
-		write(w, 400, map[string]string{"error": "database URL is required"})
+		write(w, 400, map[string]string{"error": "database configuration is required"})
 		return
 	}
-	if strings.EqualFold(in.Driver, "sqlite") && strings.TrimSpace(in.URL) == "" {
-		in.URL = "sqlite://./data/nyasub.db"
-	}
-	if in.URL == "" {
-		write(w, 400, map[string]string{"error": "database URL is required"})
+	dbCfg := in.toDatabaseConfig(2)
+	if dbCfg.URL == "" {
+		write(w, 400, map[string]string{"error": "database configuration is required"})
 		return
 	}
-	db, err := database.Open(r.Context(), in.Driver, in.URL, 2)
+	db, err := database.Open(r.Context(), dbCfg.Driver, dbCfg.URL, 2)
 	if err != nil {
-		write(w, 422, map[string]string{"error": err.Error(), "driver": in.Driver})
+		write(w, 422, map[string]string{"error": err.Error(), "driver": dbCfg.Driver})
 		return
 	}
 	db.Close()
@@ -82,11 +132,9 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		write(w, 400, map[string]string{"error": "driver, database, username and a password of at least 8 characters are required"})
 		return
 	}
-	if strings.EqualFold(in.Driver, "sqlite") && strings.TrimSpace(in.URL) == "" {
-		in.URL = "sqlite://./data/nyasub.db"
-	}
-	if in.URL == "" {
-		write(w, 400, map[string]string{"error": "database URL is required"})
+	dbCfg := in.toDatabaseConfig(s.Config.Database.MaxConns)
+	if dbCfg.URL == "" {
+		write(w, 400, map[string]string{"error": "database configuration is required"})
 		return
 	}
 	if in.PublicBaseURL == "" {
@@ -95,10 +143,8 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	master, _ := secret(32)
 	cookie, _ := secret(32)
 	cfg := s.Config
-	cfg.Database.Driver = strings.ToLower(in.Driver)
-	cfg.Database.URL = in.URL
-	cfg.Redis.URL = in.RedisURL
-	cfg.Redis.Enabled = in.RedisEnabled && in.RedisURL != ""
+	cfg.Database = dbCfg
+	cfg.Redis = in.toRedisConfig()
 	cfg.HTTP.PublicBaseURL = in.PublicBaseURL
 	cfg.Security.MasterKey = master
 	cfg.Security.CookieKey = cookie
@@ -162,16 +208,40 @@ func createAdmin(ctx context.Context, db *database.DB, username, password string
 	return tx.Commit(ctx)
 }
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	if s.isCompleted() {
+	if s.isCompleted() || r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
 		http.NotFound(w, r)
 		return
 	}
 	if s.WebRoot != "" {
-		path := filepath.Join(s.WebRoot, "setup", "index.html")
-		if data, err := os.ReadFile(path); err == nil {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write(data)
-			return
+		if absRoot, err := filepath.Abs(s.WebRoot); err == nil {
+			relPath := strings.TrimPrefix(filepath.Clean(filepath.FromSlash(r.URL.Path)), string(filepath.Separator))
+			if relPath != "" && relPath != "." {
+				candidate := filepath.Join(absRoot, relPath)
+				if rel, relErr := filepath.Rel(absRoot, candidate); relErr == nil &&
+					rel != ".." &&
+					!strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+						if strings.HasPrefix(r.URL.Path, "/assets/") {
+							w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+						}
+						http.ServeFile(w, r, candidate)
+						return
+					}
+				}
+			}
+			for _, candidate := range []string{
+				filepath.Join(absRoot, "index.html"),
+				filepath.Join(absRoot, "setup", "index.html"),
+			} {
+				if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+					if file, openErr := os.Open(candidate); openErr == nil {
+						defer file.Close()
+						w.Header().Set("Cache-Control", "no-cache")
+						http.ServeContent(w, r, "index.html", info.ModTime(), file)
+						return
+					}
+				}
+			}
 		}
 	}
 	http.Error(w, "NyaSub setup is required. Open /setup after building the web app.", http.StatusServiceUnavailable)

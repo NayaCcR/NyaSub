@@ -1,5 +1,3 @@
-"use client";
-
 import { Github } from "lucide-react";
 import { useI18n } from "@/components/providers/locale-provider";
 import { siteConfig, type Branding } from "@/lib/site-config";
@@ -22,12 +20,12 @@ export function SiteFooter({
   return (
     <footer
       className={cn(
-        "border-t border-border/80 bg-background/40 px-4 py-5 text-xs text-muted-foreground backdrop-blur-md",
+        "mt-8 border-t border-border/75 bg-background/40 px-6 py-5 text-xs text-muted-foreground backdrop-blur-md",
         className
       )}
     >
       <div className="mx-auto grid w-full max-w-6xl gap-4 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center">
-        <div className="flex flex-wrap items-center justify-center gap-2 md:justify-start">
+        <div className="flex flex-wrap items-center justify-center gap-2.5 md:justify-start">
           <span>
             {"🐾 "}
             {t("layout.footer.credit", { app: branding.appName, author: siteConfig.footer.author })}
@@ -38,9 +36,9 @@ export function SiteFooter({
               target="_blank"
               rel="noreferrer"
               aria-label={t("layout.footer.repoLabel")}
-              className="grid h-7 w-7 place-items-center rounded-lg border border-border/80 bg-muted/40 text-muted-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+              className="control-glow focus-ring grid h-7 w-7 place-items-center rounded-lg border border-border/80 bg-muted/40 text-muted-foreground hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
             >
-              <Github className="h-4 w-4" />
+              <Github className="h-3.5 w-3.5" />
             </a>
           )}
         </div>

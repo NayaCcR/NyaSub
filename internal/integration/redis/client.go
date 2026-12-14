@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net"
@@ -18,6 +19,30 @@ type Client struct {
 
 func New(raw string) *Client    { return &Client{URL: raw, Timeout: 2 * time.Second} }
 func (c *Client) Enabled() bool { return strings.TrimSpace(c.URL) != "" }
+
+func respCommand(args ...string) []byte {
+	var b strings.Builder
+	fmt.Fprintf(&b, "*%d\r\n", len(args))
+	for _, arg := range args {
+		fmt.Fprintf(&b, "$%d\r\n%s\r\n", len(arg), arg)
+	}
+	return []byte(b.String())
+}
+
+func sendExpectPrefix(conn net.Conn, reader *bufio.Reader, prefix string, args ...string) error {
+	if _, err := conn.Write(respCommand(args...)); err != nil {
+		return err
+	}
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(line, prefix) {
+		return fmt.Errorf("unexpected redis response: %s", strings.TrimSpace(line))
+	}
+	return nil
+}
+
 func (c *Client) Ping(ctx context.Context) error {
 	if !c.Enabled() {
 		return nil
@@ -37,16 +62,32 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(c.Timeout))
-	if _, err = conn.Write([]byte("*1\r\n$4\r\nPING\r\n")); err != nil {
-		return err
+
+	reader := bufio.NewReader(conn)
+	if u.User != nil {
+		username := u.User.Username()
+		password, hasPassword := u.User.Password()
+		if hasPassword && password != "" {
+			if username != "" && username != "default" {
+				if err := sendExpectPrefix(conn, reader, "+OK", "AUTH", username, password); err != nil {
+					return fmt.Errorf("redis auth failed: %w", err)
+				}
+			} else {
+				if err := sendExpectPrefix(conn, reader, "+OK", "AUTH", password); err != nil {
+					return fmt.Errorf("redis auth failed: %w", err)
+				}
+			}
+		}
 	}
-	buf := make([]byte, 64)
-	n, err := conn.Read(buf)
-	if err != nil {
-		return err
+
+	if dbStr := strings.Trim(u.Path, "/"); dbStr != "" && dbStr != "0" {
+		if err := sendExpectPrefix(conn, reader, "+OK", "SELECT", dbStr); err != nil {
+			return fmt.Errorf("redis select db failed: %w", err)
+		}
 	}
-	if n < 5 || !strings.HasPrefix(string(buf[:n]), "+PONG") {
-		return fmt.Errorf("redis ping failed")
+
+	if err := sendExpectPrefix(conn, reader, "+PONG", "PING"); err != nil {
+		return fmt.Errorf("redis ping failed: %w", err)
 	}
 	return nil
 }

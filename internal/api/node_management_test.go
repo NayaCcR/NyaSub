@@ -15,6 +15,8 @@ func TestNodeManagementRequiresAdministrator(t *testing.T) {
 		"detail": server.adminNodeDetail, "create": server.adminNodesCreate,
 		"update": server.adminNodesUpdate, "delete": server.adminNodesDelete,
 		"reset": server.adminNodeOverrideDelete, "groups": server.adminNodeGroupsList,
+		"probe capabilities": server.adminProbeCapabilities, "probe start": server.adminProbeStart,
+		"probe results": server.adminProbeGet, "probe cancel": server.adminProbeCancel,
 	} {
 		t.Run(name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "/", nil)

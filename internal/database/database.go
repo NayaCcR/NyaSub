@@ -111,9 +111,13 @@ func bindArgs(q, dialect string, args []any) (string, []any) {
 	q = strings.ReplaceAll(q, "::uuid", "")
 	q = strings.ReplaceAll(q, "::text", "")
 	q = strings.ReplaceAll(q, "::jsonb", "")
+	q = strings.ReplaceAll(q, "::user_role", "")
+	q = strings.ReplaceAll(q, "::user_status", "")
 	q = strings.ReplaceAll(q, "::provider_type", "")
+	q = strings.ReplaceAll(q, "::provider_status", "")
 	q = strings.ReplaceAll(q, "::privacy_level", "")
 	q = strings.ReplaceAll(q, "::provider_visibility", "")
+	q = strings.ReplaceAll(q, "::job_status", "")
 	q = strings.ReplaceAll(q, "::interval", "")
 	if dialect == "sqlite" {
 		q = strings.ReplaceAll(q, " FOR UPDATE SKIP LOCKED", "")

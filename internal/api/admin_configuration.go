@@ -356,7 +356,7 @@ func (s *Server) adminProvidersList(w http.ResponseWriter, r *http.Request) {
 	}
 	user := currentUser(r)
 	org, _ := s.organizationID(r.Context(), user.ID)
-	rows, err := s.DB.Query(r.Context(), `SELECT id,name,type,endpoint,status,privacy_level,visibility,capabilities,timeout_seconds,revision,enabled,last_tested_at,created_at,updated_at FROM converter_providers WHERE organization_id=$1 OR visibility='public' OR (visibility='private' AND owner_user_id=$2) ORDER BY name`, org, user.ID)
+	rows, err := s.DB.Query(r.Context(), `SELECT id,name,type,endpoint,status,privacy_level,visibility,capabilities,timeout_seconds,revision,enabled,last_tested_at,created_at,updated_at,api_key_ciphertext FROM converter_providers WHERE organization_id=$1 OR visibility='public' OR (visibility='private' AND owner_user_id=$2) ORDER BY name`, org, user.ID)
 	if err != nil {
 		problem(w, 500, "could not load providers")
 		return
@@ -365,17 +365,17 @@ func (s *Server) adminProvidersList(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for rows.Next() {
 		var id, name, kind, endpoint, status, privacy, visibility string
-		var capabilities []byte
+		var capabilities, apiCipher []byte
 		var timeout int
 		var revision int64
 		var enabled bool
 		var last sql.NullTime
 		var created, updated time.Time
-		if err := rows.Scan(&id, &name, &kind, &endpoint, &status, &privacy, &visibility, &capabilities, &timeout, &revision, &enabled, &last, &created, &updated); err != nil {
+		if err := rows.Scan(&id, &name, &kind, &endpoint, &status, &privacy, &visibility, &capabilities, &timeout, &revision, &enabled, &last, &created, &updated, &apiCipher); err != nil {
 			problem(w, 500, "could not load providers")
 			return
 		}
-		items = append(items, map[string]any{"id": id, "name": name, "type": kind, "endpoint": endpoint, "status": status, "privacy_level": privacy, "visibility": visibility, "capabilities": json.RawMessage(capabilities), "timeout_seconds": timeout, "revision": revision, "enabled": enabled, "last_tested_at": lastTime(last), "created_at": created, "updated_at": updated, "api_key_configured": true})
+		items = append(items, map[string]any{"id": id, "name": name, "type": kind, "endpoint": endpoint, "status": status, "privacy_level": privacy, "visibility": visibility, "capabilities": json.RawMessage(capabilities), "timeout_seconds": timeout, "revision": revision, "enabled": enabled, "last_tested_at": lastTime(last), "created_at": created, "updated_at": updated, "api_key_configured": len(apiCipher) > 0})
 	}
 	writeJSON(w, 200, items)
 }
@@ -456,12 +456,28 @@ func (s *Server) adminProvidersUpdate(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, "provider.update", "converter_provider", r.PathValue("id"), nil)
 	w.WriteHeader(204)
 }
+func (s *Server) adminProvidersDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.require(w, r, "provider_manage") {
+		return
+	}
+	user := currentUser(r)
+	org, _ := s.organizationID(r.Context(), user.ID)
+	tag, err := s.DB.Exec(r.Context(), `UPDATE converter_providers SET enabled=false,revision=revision+1,updated_at=now() WHERE id=$1 AND (organization_id=$2 OR owner_user_id=$3)`, r.PathValue("id"), org, user.ID)
+	if err != nil || database.RowsAffected(tag) == 0 {
+		problem(w, 404, "provider not found")
+		return
+	}
+	s.audit(r, "provider.disable", "converter_provider", r.PathValue("id"), nil)
+	w.WriteHeader(204)
+}
 func (s *Server) adminProvidersTest(w http.ResponseWriter, r *http.Request) {
 	if !s.require(w, r, "provider_manage") {
 		return
 	}
+	user := currentUser(r)
+	org, _ := s.organizationID(r.Context(), user.ID)
 	configured, err := s.loadProvider(r.Context(), r.PathValue("id"))
-	if err != nil {
+	if err != nil || (configured.OrganizationID != org && configured.Visibility != "public" && configured.OwnerUserID != user.ID) {
 		problem(w, 404, "provider not found")
 		return
 	}

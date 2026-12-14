@@ -24,6 +24,12 @@ paths:
       responses: {'200': {$ref: '#/components/responses/Data'}, '401': {$ref: '#/components/responses/Problem'}}
   /auth/session:
     get: {tags: [Auth], responses: {'200': {$ref: '#/components/responses/Data'}, '401': {$ref: '#/components/responses/Problem'}}}
+  /auth/password:
+    post:
+      tags: [Auth]
+      description: Changes the signed-in user's password after verifying the current password, and revokes all other sessions for that user.
+      requestBody: {$ref: '#/components/requestBodies/JSON'}
+      responses: {'204': {description: Password updated}, '400': {$ref: '#/components/responses/Problem'}}
   /auth/logout:
     post: {tags: [Auth], responses: {'204': {description: Logged out}}}
   /dashboard:
@@ -140,6 +146,60 @@ paths:
       parameters: [{$ref: '#/components/parameters/ID'}]
       description: Restores the most recently synchronized upstream payload and default enabled state by deleting the local override. Group tags remain. Manual nodes cannot be reset.
       responses: {'204': {description: Upstream override reset}, '400': {$ref: '#/components/responses/Problem'}, '403': {$ref: '#/components/responses/Problem'}, '404': {$ref: '#/components/responses/Problem'}}
+  /admin/node-probes/capabilities:
+    get:
+      tags: [Nodes]
+      description: Requires subscription_manage. Reports server Ping and optional Mihomo core availability; runtime permissions and individual node compatibility are checked during measurement.
+      responses:
+        '200':
+          description: Available measurement modes
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ProbeCapabilities'}}}
+        '403': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /admin/node-probes:
+    post:
+      tags: [Nodes]
+      description: Requires subscription_manage. Starts an asynchronous measurement from the NyaSub server using enabled nodes in the current organization and their effective local overrides. Validates the entire selection before measuring. At most one active job per user and two globally; download measurements run sequentially. HTTP latency and download always traverse the selected node through Mihomo. Test URLs must resolve entirely to public IPs, including redirects. Results expire after one hour or earlier when the 100-job limit is reached; restart clears all jobs.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ProbeRequest'}}}}
+      responses:
+        '202':
+          description: Accepted job; poll its ID for partial results
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ProbeJob'}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /admin/node-probes/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, pattern: '^[a-f0-9]{32}$'}}
+    get:
+      tags: [Nodes]
+      description: Only the creating administrator in the same organization can read this job. Responses use Cache-Control no-store and contain no node connection credentials.
+      responses:
+        '200':
+          description: Current job and incremental measurements
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ProbeJob'}}}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [Nodes]
+      description: Cancels a job owned by this administrator. Poll while cancelling; the cancelled state means workers have stopped and temporary core resources have been released. Completed results remain readable until expiry.
+      responses:
+        '200':
+          description: Job after requesting cancellation
+          content:
+            application/json:
+              schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ProbeJob'}}}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
   /admin/node-groups:
     get:
       tags: [Nodes]
@@ -240,6 +300,7 @@ paths:
     post: {tags: [Providers], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
   /admin/providers/{id}:
     patch: {tags: [Providers], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; API key is write-only}}}
+    delete: {tags: [Providers], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Disabled}}}
   /admin/providers/{id}/test:
     post: {tags: [Providers], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'200': {$ref: '#/components/responses/Data'}, '502': {$ref: '#/components/responses/Problem'}}}
   /admin/users:
@@ -254,6 +315,9 @@ paths:
   /admin/shortlink-providers:
     get: {tags: [Integrations], responses: {'200': {$ref: '#/components/responses/Data'}}}
     post: {tags: [Integrations], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'201': {$ref: '#/components/responses/Data'}}}
+  /admin/shortlink-providers/{id}:
+    patch: {tags: [Integrations], parameters: [{$ref: '#/components/parameters/ID'}], requestBody: {$ref: '#/components/requestBodies/JSON'}, responses: {'204': {description: Updated; API key is write-only}}}
+    delete: {tags: [Integrations], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'204': {description: Deleted}}}
   /admin/shortlink-providers/{id}/test:
     post: {tags: [Integrations], parameters: [{$ref: '#/components/parameters/ID'}], responses: {'200': {$ref: '#/components/responses/Data'}}}
   /s/{token}:
@@ -315,6 +379,73 @@ components:
       maxItems: 32
       description: Replaces node group membership. Empty clears all groups; names use at most 64 UTF-8 bytes and cannot contain line breaks.
       items: {type: string, minLength: 1}
+    ProbeMode:
+      type: string
+      enum: [ping, tcping, latency, download]
+      description: ping is server ICMP RTT; tcping includes node DNS resolution and TCP connect; latency is HTTP response-header time through the selected proxy, excluding core startup and initial target DNS; download reports received payload bytes per transfer second after response headers.
+    ProbeOptions:
+      type: object
+      properties:
+        modes: {type: array, minItems: 1, maxItems: 4, default: [ping, tcping], items: {$ref: '#/components/schemas/ProbeMode'}}
+        latency_url: {type: string, maxLength: 4096, default: 'https://www.gstatic.com/generate_204'}
+        download_url: {type: string, maxLength: 4096, description: Required when download is selected. Public HTTP(S) file URL without credentials or a fragment.}
+        timeout_ms: {type: integer, minimum: 500, maximum: 30000, default: 5000}
+        duration_seconds: {type: integer, minimum: 1, maximum: 30, default: 10, description: Maximum body transfer time per node; download ends earlier at the byte limit or EOF.}
+        max_bytes: {type: integer, minimum: 1048576, maximum: 268435456, default: 67108864, description: Maximum application payload bytes read per node; transport overhead may add upstream traffic.}
+    ProbeRequest:
+      allOf:
+        - {$ref: '#/components/schemas/ProbeOptions'}
+        - type: object
+          required: [node_ids]
+          properties:
+            node_ids: {type: array, minItems: 1, maxItems: 100, items: {type: string, minLength: 1, maxLength: 128}}
+      unevaluatedProperties: false
+    ProbeMeasurement:
+      type: object
+      required: [mode, status, checked_at]
+      properties:
+        mode: {$ref: '#/components/schemas/ProbeMode'}
+        status: {type: string, enum: [success, error, unsupported, cancelled]}
+        latency_ms: {type: number, minimum: 0}
+        bytes: {type: integer, minimum: 0}
+        duration_ms: {type: integer, minimum: 0}
+        bytes_per_second: {type: number, minimum: 0}
+        error: {type: string}
+        checked_at: {type: string, format: date-time}
+    ProbeNodeResult:
+      type: object
+      required: [node_id, name, status, measurements]
+      properties:
+        node_id: {type: string}
+        name: {type: string}
+        status: {type: string, enum: [queued, running, completed, cancelled]}
+        measurements: {type: array, items: {$ref: '#/components/schemas/ProbeMeasurement'}}
+    ProbeJob:
+      type: object
+      required: [id, status, created_at, total, completed, options, results]
+      properties:
+        id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        status: {type: string, enum: [queued, running, completed, cancelling, cancelled]}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        total: {type: integer, minimum: 1, maximum: 100}
+        completed: {type: integer, minimum: 0, description: Nodes finished, including failed and cancelled measurements.}
+        options: {$ref: '#/components/schemas/ProbeOptions'}
+        results: {type: array, items: {$ref: '#/components/schemas/ProbeNodeResult'}}
+    ProbeCapability:
+      type: object
+      required: [available]
+      properties:
+        available: {type: boolean}
+        reason: {type: string}
+    ProbeCapabilities:
+      type: object
+      required: [ping, tcping, latency, download]
+      properties:
+        ping: {$ref: '#/components/schemas/ProbeCapability'}
+        tcping: {$ref: '#/components/schemas/ProbeCapability'}
+        latency: {$ref: '#/components/schemas/ProbeCapability'}
+        download: {$ref: '#/components/schemas/ProbeCapability'}
     NodeCreate:
       type: object
       additionalProperties: false

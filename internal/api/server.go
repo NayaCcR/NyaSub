@@ -21,6 +21,7 @@ import (
 	"github.com/nayaccr/nyasub/internal/integration/shlink"
 	"github.com/nayaccr/nyasub/internal/integration/subconverter"
 	"github.com/nayaccr/nyasub/internal/jobs"
+	"github.com/nayaccr/nyasub/internal/nodes/probe"
 	"github.com/nayaccr/nyasub/internal/provider"
 	"github.com/nayaccr/nyasub/internal/rbac"
 	"github.com/nayaccr/nyasub/internal/source"
@@ -48,6 +49,8 @@ type Server struct {
 	Redis         *redisclient.Client
 	Config        config.Config
 	ConfigPath    string
+	NodeProbes    *probe.Service
+	ProbeEngine   *probe.Engine
 	loginLimiter  *limiter
 	subLimiter    *limiter
 }
@@ -61,8 +64,10 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("GET /health", s.health)
 	root.HandleFunc("GET /ready", s.ready)
+	spa := spaHandler(s.WebRoot)
+	root.Handle("GET /rules", spa)
+	root.Handle("HEAD /rules", spa)
 	root.Handle("/rules/", ruletemplates.Handler())
-	root.HandleFunc("GET /setup", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	root.HandleFunc("GET /api/v1/setup/status", s.setupDisabled)
 	root.HandleFunc("POST /api/v1/setup/test", s.setupDisabled)
 	root.HandleFunc("POST /api/v1/setup/apply", s.setupDisabled)
@@ -73,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("GET /api/v1/auth/session", s.session)
+	protected.HandleFunc("POST /api/v1/auth/password", s.changePassword)
 	protected.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	protected.HandleFunc("GET /api/v1/dashboard", s.dashboard)
 	protected.HandleFunc("GET /api/v1/nodes", s.nodesList)
@@ -98,10 +104,16 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/v1/admin/converters", s.adminProvidersCreate)
 	protected.HandleFunc("PATCH /api/v1/admin/providers/{id}", s.adminProvidersUpdate)
 	protected.HandleFunc("PATCH /api/v1/admin/converters/{id}", s.adminProvidersUpdate)
+	protected.HandleFunc("DELETE /api/v1/admin/providers/{id}", s.adminProvidersDelete)
+	protected.HandleFunc("DELETE /api/v1/admin/converters/{id}", s.adminProvidersDelete)
 	protected.HandleFunc("POST /api/v1/admin/providers/{id}/test", s.adminProvidersTest)
 	protected.HandleFunc("POST /api/v1/admin/converters/{id}/test", s.adminProvidersTest)
 	protected.HandleFunc("GET /api/v1/admin/sources", s.adminSourcesList)
 	protected.HandleFunc("GET /api/v1/admin/nodes", s.adminNodesList)
+	protected.HandleFunc("GET /api/v1/admin/node-probes/capabilities", s.adminProbeCapabilities)
+	protected.HandleFunc("POST /api/v1/admin/node-probes", s.adminProbeStart)
+	protected.HandleFunc("GET /api/v1/admin/node-probes/{id}", s.adminProbeGet)
+	protected.HandleFunc("DELETE /api/v1/admin/node-probes/{id}", s.adminProbeCancel)
 	protected.HandleFunc("POST /api/v1/admin/nodes", s.adminNodesCreate)
 	protected.HandleFunc("GET /api/v1/admin/nodes/{id}", s.adminNodeDetail)
 	protected.HandleFunc("PATCH /api/v1/admin/nodes/{id}", s.adminNodesUpdate)
@@ -124,11 +136,13 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/admin/audit-logs", s.adminAuditLogs)
 	protected.HandleFunc("GET /api/v1/admin/shortlink-providers", s.adminShortlinksList)
 	protected.HandleFunc("POST /api/v1/admin/shortlink-providers", s.adminShortlinksCreate)
+	protected.HandleFunc("PATCH /api/v1/admin/shortlink-providers/{id}", s.adminShortlinksUpdate)
+	protected.HandleFunc("DELETE /api/v1/admin/shortlink-providers/{id}", s.adminShortlinksDelete)
 	protected.HandleFunc("POST /api/v1/admin/shortlink-providers/{id}/test", s.adminShortlinksTest)
 	protected.HandleFunc("GET /api/v1/admin/settings", s.adminSettings)
 	protected.HandleFunc("PATCH /api/v1/admin/settings", s.adminSettingsUpdate)
 	root.Handle("/api/v1/", s.authenticate(protected))
-	root.Handle("/", spaHandler(s.WebRoot))
+	root.Handle("/", spa)
 	return s.securityHeaders(s.recover(root))
 }
 
@@ -332,19 +346,37 @@ func clientIP(r *http.Request) string {
 }
 
 type limiter struct {
-	mu     sync.Mutex
-	limit  int
-	window time.Duration
-	items  map[string][]time.Time
+	mu      sync.Mutex
+	limit   int
+	window  time.Duration
+	items   map[string][]time.Time
+	lastGC  time.Time
 }
 
 func newLimiter(limit int, window time.Duration) *limiter {
-	return &limiter{limit: limit, window: window, items: map[string][]time.Time{}}
+	return &limiter{limit: limit, window: window, items: map[string][]time.Time{}, lastGC: time.Now()}
 }
 func (l *limiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	cutoff := time.Now().Add(-l.window)
+	now := time.Now()
+	cutoff := now.Add(-l.window)
+	if now.Sub(l.lastGC) >= l.window {
+		for k, times := range l.items {
+			kept := times[:0]
+			for _, at := range times {
+				if at.After(cutoff) {
+					kept = append(kept, at)
+				}
+			}
+			if len(kept) == 0 {
+				delete(l.items, k)
+			} else {
+				l.items[k] = kept
+			}
+		}
+		l.lastGC = now
+	}
 	values := l.items[key]
 	kept := values[:0]
 	for _, at := range values {
@@ -356,7 +388,7 @@ func (l *limiter) Allow(key string) bool {
 		l.items[key] = kept
 		return false
 	}
-	l.items[key] = append(kept, time.Now())
+	l.items[key] = append(kept, now)
 	return true
 }
 

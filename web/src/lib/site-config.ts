@@ -15,6 +15,8 @@ export type LayoutStyle = "sidebar" | "topbar";
 export type NavItem = {
   href: string;
   labelKey: string;
+  /** Optional short subtitle shown in the ⌘K command directory. */
+  descriptionKey?: string;
   icon: LucideIcon;
   /** Only render when the viewer is signed in. */
   private?: boolean;
@@ -74,22 +76,22 @@ export const siteConfig: SiteConfig = {
 
   navGroups: [
     { id: "personal", labelKey: "layout.groups.personal", items: [
-      { href: "/", labelKey: "nav.dashboard", icon: Gauge, private: true, permission: "subscription_view" },
-      { href: "/subscription", labelKey: "nav.subscription", icon: KeyRound, private: true, permission: "subscription_view" },
-      { href: "/nodes", labelKey: "nav.nodes", icon: Tags, private: true, permission: "subscription_view" },
+      { href: "/", labelKey: "nav.dashboard", descriptionKey: "navDesc.dashboard", icon: Gauge, private: true, permission: "subscription_view" },
+      { href: "/subscription", labelKey: "nav.subscription", descriptionKey: "navDesc.subscription", icon: KeyRound, private: true, permission: "subscription_view" },
+      { href: "/nodes", labelKey: "nav.nodes", descriptionKey: "navDesc.nodes", icon: Tags, private: true, permission: "subscription_view" },
     ]},
     { id: "resources", labelKey: "layout.groups.resources", items: [
-      { href: "/admin/sources", labelKey: "nav.sources", icon: Network, private: true, permission: "subscription_manage" },
-      { href: "/admin/rules", labelKey: "nav.rules", icon: BookOpenCheck, private: true, permission: "rule_manage" },
-      { href: "/admin/profiles", labelKey: "nav.profiles", icon: Boxes, private: true, permission: "profile_manage" },
-      { href: "/admin/providers", labelKey: "nav.providers", icon: Cable, private: true, permission: "provider_manage" },
-      { href: "/admin/integrations", labelKey: "nav.integrations", icon: Link2, private: true, permission: "integration_manage" },
+      { href: "/admin/sources", labelKey: "nav.sources", descriptionKey: "navDesc.sources", icon: Network, private: true, permission: "subscription_manage" },
+      { href: "/admin/rules", labelKey: "nav.rules", descriptionKey: "navDesc.rules", icon: BookOpenCheck, private: true, permission: "rule_manage" },
+      { href: "/admin/profiles", labelKey: "nav.profiles", descriptionKey: "navDesc.profiles", icon: Boxes, private: true, permission: "profile_manage" },
+      { href: "/admin/providers", labelKey: "nav.providers", descriptionKey: "navDesc.providers", icon: Cable, private: true, permission: "provider_manage" },
+      { href: "/admin/integrations", labelKey: "nav.integrations", descriptionKey: "navDesc.integrations", icon: Link2, private: true, permission: "integration_manage" },
     ]},
     { id: "administration", labelKey: "layout.groups.administration", items: [
-      { href: "/admin/users", labelKey: "nav.users", icon: Users, private: true, permission: "user_manage" },
-      { href: "/admin/sync", labelKey: "nav.sync", icon: Activity, private: true, permission: "log_view" },
-      { href: "/admin/audit", labelKey: "nav.audit", icon: ShieldCheck, private: true, permission: "log_view" },
-      { href: "/admin/settings", labelKey: "nav.settings", icon: Settings, private: true, permission: "integration_manage" },
+      { href: "/admin/users", labelKey: "nav.users", descriptionKey: "navDesc.users", icon: Users, private: true, permission: "user_manage" },
+      { href: "/admin/sync", labelKey: "nav.sync", descriptionKey: "navDesc.sync", icon: Activity, private: true, permission: "log_view" },
+      { href: "/admin/audit", labelKey: "nav.audit", descriptionKey: "navDesc.audit", icon: ShieldCheck, private: true, permission: "log_view" },
+      { href: "/admin/settings", labelKey: "nav.settings", descriptionKey: "navDesc.settings", icon: Settings, private: true, permission: "integration_manage" },
     ]},
   ],
 

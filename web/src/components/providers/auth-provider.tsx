@@ -1,23 +1,50 @@
-"use client";
-
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useMemo } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type User } from "@/lib/api";
+import { nyaKeys, sessionQueryOptions } from "@/lib/queries";
 
-type AuthContextValue = { user: User | null; loading: boolean; refresh: () => Promise<void>; logout: () => Promise<void> };
+type AuthContextValue = {
+  user: User | null;
+  loading: boolean;
+  refresh: () => Promise<User | null>;
+  logout: () => Promise<void>;
+};
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const { data, isPending } = useQuery(sessionQueryOptions());
+  const user = data ?? null;
+
   const refresh = useCallback(async () => {
-    try { const data = await api<{ user: User }>("/api/v1/auth/session"); setUser(data.user); }
-    catch { setUser(null); }
-    finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
-  const logout = useCallback(async () => { await api("/api/v1/auth/logout", { method: "POST" }); setUser(null); window.location.href = "/login"; }, []);
-  const value = useMemo(() => ({ user, loading, refresh, logout }), [user, loading, refresh, logout]);
+    const next = await queryClient.fetchQuery({
+      ...sessionQueryOptions(),
+      staleTime: 0,
+    });
+    return next;
+  }, [queryClient]);
+
+  const logout = useCallback(async () => {
+    try {
+      await api("/api/v1/auth/logout", { method: "POST" });
+    } finally {
+      queryClient.setQueryData(nyaKeys.session(), null);
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" });
+      window.location.href = "/login";
+    }
+  }, [queryClient]);
+
+  const value = useMemo(
+    () => ({ user, loading: isPending, refresh, logout }),
+    [user, isPending, refresh, logout]
+  );
+
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-export function useAuth() { const value = useContext(AuthContext); if (!value) throw new Error("useAuth must be used inside AuthProvider"); return value; }
+export function useAuth(): AuthContextValue {
+  const value = useContext(AuthContext);
+  if (!value) throw new Error("useAuth must be used inside AuthProvider");
+  return value;
+}

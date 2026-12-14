@@ -23,18 +23,24 @@ func TestOpenAPIContractParsesAndIncludesNodeExplorer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, methods := range map[string][]string{
-		"/nodes":                      {"get"},
-		"/admin/nodes":                {"get", "post"},
-		"/admin/nodes/{id}":           {"get", "patch", "delete"},
-		"/admin/nodes/{id}/override":  {"delete"},
-		"/admin/nodes/{id}/tags":      {"put"},
-		"/admin/node-groups":          {"get"},
-		"/admin/profiles":             {"get", "post"},
-		"/admin/profiles/{id}":        {"patch", "delete"},
-		"/admin/rules/import/preview": {"post"},
-		"/admin/rules/import":         {"post"},
-		"/admin/rules/{id}/default":   {"post"},
-		"/s/{token}":                  {"get"},
+		"/auth/password":                  {"post"},
+		"/nodes":                          {"get"},
+		"/admin/nodes":                    {"get", "post"},
+		"/admin/nodes/{id}":               {"get", "patch", "delete"},
+		"/admin/nodes/{id}/override":      {"delete"},
+		"/admin/nodes/{id}/tags":          {"put"},
+		"/admin/node-groups":              {"get"},
+		"/admin/node-probes/capabilities": {"get"},
+		"/admin/node-probes":              {"post"},
+		"/admin/node-probes/{id}":         {"get", "delete"},
+		"/admin/profiles":                 {"get", "post"},
+		"/admin/profiles/{id}":            {"patch", "delete"},
+		"/admin/providers/{id}":           {"patch", "delete"},
+		"/admin/shortlink-providers/{id}": {"patch", "delete"},
+		"/admin/rules/import/preview":     {"post"},
+		"/admin/rules/import":             {"post"},
+		"/admin/rules/{id}/default":       {"post"},
+		"/s/{token}":                      {"get"},
 	} {
 		operations, exists := document.Paths[path]
 		if !exists {
@@ -47,7 +53,7 @@ func TestOpenAPIContractParsesAndIncludesNodeExplorer(t *testing.T) {
 			}
 		}
 	}
-	for _, schema := range []string{"NodeCreate", "NodePatch", "NodeDetail", "NodeGroup", "ProfileSelection", "ProfileCreate", "ProfilePatch", "ProviderNodeGroup", "SourceSummary", "Dashboard", "RuleTemplate", "RuleImportRequest", "RuleImportResult", "ClashRoutingPayload", "RoutingGroup"} {
+	for _, schema := range []string{"NodeCreate", "NodePatch", "NodeDetail", "NodeGroup", "ProbeRequest", "ProbeOptions", "ProbeMeasurement", "ProbeNodeResult", "ProbeJob", "ProbeCapabilities", "ProfileSelection", "ProfileCreate", "ProfilePatch", "ProviderNodeGroup", "SourceSummary", "Dashboard", "RuleTemplate", "RuleImportRequest", "RuleImportResult", "ClashRoutingPayload", "RoutingGroup"} {
 		if _, exists := document.Components.Schemas[schema]; !exists {
 			t.Errorf("OpenAPI schema %s is missing", schema)
 		}

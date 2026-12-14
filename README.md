@@ -4,7 +4,9 @@ A lightweight private subscription management hub.
 
 Repository: <https://github.com/nayaccr/nyasub>
 
-NyaSub manages subscription resources, rule templates, converter profiles, access control and external service orchestration. It does **not** proxy TCP, UDP, VPN or user network traffic, and it does not implement final client-format conversion. Final Clash Meta, sing-box, Surge and other configurations are produced by a configured external Provider.
+NyaSub manages subscription resources, rule templates, converter profiles, access control and external service orchestration. It does not provide a forwarding service for user network traffic. Administrator diagnostics use isolated Mihomo processes to measure selected nodes through temporary proxy connections. Final Clash Meta, sing-box, Surge and other configurations are produced by a configured external Provider.
+
+Node diagnostics support single or multiple selections, ICMP Ping, TCPing, HTTP latency through each proxy, custom download URLs, progress and cancellation. Install the optional verified core with `node scripts/install-probe-core.mjs` (Node.js 22+) and restart NyaSub to enable proxy measurements. See the [node diagnostics guide](docs/node-probes.md) for setup and limits.
 
 ## Components
 

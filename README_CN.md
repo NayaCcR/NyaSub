@@ -4,7 +4,7 @@ NyaSub 是一个轻量级的私有订阅分发面板，可将多个上游订阅�
 
 项目地址：<https://github.com/nayaccr/nyasub>
 
-NyaSub 负责订阅来源管理、节点解析与规范化、规则模板、Converter Profile、权限控制、Token 和外部服务编排。它**不是代理服务器**，不会转发 TCP、UDP、VPN 或任何用户网络流量，也不负责生成 Clash Meta、sing-box、Surge 等客户端最终配置。最终配置由已配置的 Converter Provider 生成。
+NyaSub 负责订阅来源管理、节点解析与规范化、规则模板、Converter Profile、权限控制、Token 和外部服务编排，不提供用户网络流量转发服务。管理员发起节点检测时，会通过独立 Mihomo 进程建立临时代理连接以测量延迟和下载速度。Clash Meta、sing-box、Surge 等客户端最终配置由已配置的 Converter Provider 生成。
 
 ## 核心架构
 
@@ -34,6 +34,7 @@ NyaSubConverter 是独立项目，本仓库只包含调用 Provider API 的客�
 - 独立节点：通过 URI 或连接参数添加 VLESS、Hysteria2 等节点，归入手工来源
 - Node Explorer：按来源、分组、地区、协议和标签浏览规范化节点
 - 管理员查看完整节点参数、编辑、启停；远程节点覆盖可恢复上游，独立节点可删除
+- 单节点与跨页多选检测：Ping、TCPing、经节点的真实延迟、自定义文件下载测速，实时进度与取消
 - 持久化节点标签与节点发现历史
 - 节点过滤、重命名、排序、标签和逻辑分组
 - 可视化规则与策略组编辑；在线模板目录、当前机场默认快照和应用分流模板随源码提供
@@ -43,9 +44,11 @@ NyaSubConverter 是独立项目，本仓库只包含调用 Provider API 的客�
 - Shlink 短链集成
 - 关系数据库加密缓存，分离 metadata 与配置正文
 - 用户、组织、角色、权限、审计日志和刷新队列
-- FrontTemplate 风格的 Next.js 管理面板
+- 基于 Vite + React + TanStack Router / Query + NyaStack 的管理面板
 
 操作顺序：**来源导入自动同步 / 添加独立节点 → 节点分组 → 分发配置选择 → 用户授权 → 我的订阅**。详见[使用指南](docs/usage.md)与[接口说明](docs/api.md)。
+
+节点检测从 NyaSub 服务器发起，真实延迟和下载测速需安装 Mihomo。项目提供校验官方发行包的安装脚本，操作和测量含义见[节点检测说明](docs/node-probes.md)。
 
 规则源码位于 [`rule-templates/`](rule-templates/)，部署后可通过 `https://你的域名/rules/catalog.json` 在线读取，供 NyaSub 的模板库与独立的 NyaSubConverter 转换前端共用。目录提供可视化 JSON 与 SubConverter INI，包含当前机场模板（9816 条规则、11 个分组），并收录 DustinWin 外部配置链接。首次创建组织时安装机场默认模板，已有模板不会在升级或在线更新时被覆盖。使用和维护方法见[规则模板说明](docs/rule-templates.md)。
 
@@ -66,7 +69,7 @@ http://127.0.0.1:8080/setup
 选择 SQLite 时，路径默认填写为：
 
 ```text
-sqlite://./data/nyasub.db
+./data/nyasub.db
 ```
 
 初始化成功后，setup 服务会关闭，正常服务中的 `/setup` 和 `/api/v1/setup/*` 会被禁止访问。后续配置请进入管理面板的“系统设置”。
@@ -75,26 +78,34 @@ sqlite://./data/nyasub.db
 
 NyaSub 的数据模型需要关系数据库，默认构建同时支持 PostgreSQL、MySQL 和 SQLite。Redis 不是主数据库，只用于可选的缓存、限流和任务协调。
 
-当前默认发行构建同时包含 PostgreSQL `pgx`、MySQL `go-sql-driver/mysql` 和纯 Go SQLite `modernc.org/sqlite`。数据库驱动通过 `database.driver` 配置。
+当前默认发行构建同时包含 PostgreSQL `pgx`、MySQL `go-sql-driver/mysql` 和纯 Go SQLite `modernc.org/sqlite`。数据库驱动通过 `database.driver` 配置，支持结构化分行字段（也向下兼容单行 `url`）。
 
 更新部署时需带上完整 `migrations` 目录。启动会自动增加节点覆盖表（`000003`）与 Profile 选择字段（`000004`），旧 Profile 保持原有全部授权来源的行为；旧 SQLite 中误名为 `text` 的 Provider 隐私字段会自动重命名为 `privacy_level` 并保留数据，无需重新初始化。
 
 ```yaml
 database:
   driver: postgres
-  url: postgres://nyasub:password@127.0.0.1:5432/nyasub?sslmode=disable
+  host: "127.0.0.1"
+  port: 5432
+  name: "nyasub"
+  user: "nyasub"
+  password: "password"
+  ssl_mode: "disable"
   max_connections: 10
 
 redis:
   enabled: false
-  url: redis://127.0.0.1:6379/0
+  host: "127.0.0.1"
+  port: 6379
+  password: ""
+  db: 0
 ```
 
 ## 配置热更新
 
 管理面板地址：`/admin/settings`。
 
-公共访问地址、转换缓存 TTL 和 Redis 配置支持运行时更新。以下变更需要重启服务：主数据库驱动与连接地址、HTTP 监听地址、Master Key、Cookie/Session Key，以及同步 Cron、时区和 worker 数量。
+公共访问地址、转换缓存 TTL 和 Redis 配置支持运行时更新。以下变更需要重启服务：主数据库驱动与连接地址、HTTP 监听地址、Master Key、Cookie/Session Key，以及同步 Cron、时区、worker 数量和节点检测核心配置。
 
 环境变量优先级高于 YAML 文件。由环境变量提供的值应视为部署级只读配置。
 
@@ -106,8 +117,8 @@ redis:
 
 ```powershell
 cd web
-npm install
-npm run build
+pnpm install
+pnpm build
 cd ..
 ```
 
@@ -122,10 +133,10 @@ go run ./cmd/nyasub serve --config config.yaml
 ```powershell
 cd web
 $env:NYA_API_BACKEND = "http://127.0.0.1:8080"
-npm run dev -- -p 3000
+pnpm dev --port 3000
 ```
 
-如果没有设置 `NYA_API_BACKEND`，Next.js 开发配置默认代理到 `http://127.0.0.1:8080`。
+如果没有设置 `NYA_API_BACKEND`，Vite 开发服务器默认代理到 `http://127.0.0.1:8080`。
 
 ## 生产部署
 
@@ -157,8 +168,9 @@ PostgreSQL / MySQL / SQLite
 ```powershell
 go test ./cmd/... ./internal/...
 cd web
-npm run typecheck
-npm run build
+pnpm typecheck
+pnpm lint
+pnpm build
 ```
 
 SQLite 集成测试使用独立临时数据库，覆盖来源同步、流量统计、节点编辑、分组分发、授权和缓存，不使用实际部署数据库。PostgreSQL / MySQL 环境需要另行验证。API 契约见 [`api/openapi.yaml`](api/openapi.yaml)。

@@ -39,6 +39,9 @@ PUT                      /admin/nodes/{id}/tags
 GET                      /admin/node-groups
 GET                      /admin/node-tags
 GET                      /admin/node-history
+GET                      /admin/node-probes/capabilities
+POST                     /admin/node-probes
+GET/DELETE               /admin/node-probes/{id}
 GET/POST                 /admin/rules
 POST                     /admin/rules/import/preview
 POST                     /admin/rules/import
@@ -122,6 +125,28 @@ Content-Type: application/json
 ```json
 {"ids": ["resource-uuid-1", "resource-uuid-2"]}
 ```
+
+### 节点检测
+
+节点检测接口要求 `subscription_manage`，只使用当前组织内已启用节点的有效配置。`GET /admin/node-probes/capabilities` 返回 `ping`、`tcping`、`latency`、`download` 的 `{available, reason?}`，供页面显示缺失工具或核心。
+
+```json
+{
+  "node_ids": ["node-id-1", "node-id-2"],
+  "modes": ["ping", "tcping", "latency", "download"],
+  "latency_url": "https://www.gstatic.com/generate_204",
+  "download_url": "https://example.com/test.bin",
+  "timeout_ms": 5000,
+  "duration_seconds": 10,
+  "max_bytes": 67108864
+}
+```
+
+将此 JSON 提交至 `POST /admin/node-probes`，返回 `202` 和 `{data: ProbeJob}`。`node_ids` 为 1–100 个节点，全部通过校验才启动。`modes` 省略时为 Ping + TCPing；其余默认值见示例，只有选择下载时必须填写 `download_url`。`timeout_ms` 范围 500–30000，下载正文限制 1–30 秒及 1–256 MiB；测速请求只允许公网 HTTP(S) 目标。真实延迟与下载一定经过节点代理；失败或不支持会单独返回状态。
+
+轮询 `GET /admin/node-probes/{id}` 获取递增的 `results[].measurements`。`total`、`completed` 统计节点数，任务状态为 `running` / `completed` / `cancelling` / `cancelled`，测量状态为 `success` / `error` / `unsupported` / `cancelled`。`latency_ms`、`bytes_per_second` 仅在有有效数据时存在，不能将缺省当作零延迟或零速度。
+
+`DELETE /admin/node-probes/{id}` 返回 `200` 和当前任务，取消请求须携带 CSRF Token，继续轮询至清理完成。只有创建任务的管理员能查看或取消；他人的任务、已过期任务、重启前任务均返回 `404`。超出每用户 1 个或全局 2 个活动任务时返回 `429`；响应均为 `no-store`。下载依次执行，结果只在服务内存短期保存。详细测量含义与核心安装见[节点检测说明](node-probes.md)。
 
 ### Clash 规则导入与默认模板
 

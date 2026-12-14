@@ -75,3 +75,12 @@ func (s *Sessions) Logout(ctx context.Context, cookie string) {
 		_, _ = s.DB.Exec(ctx, `DELETE FROM sessions WHERE token_hash=$1`, s.Box.Digest([]byte(cookie)))
 	}
 }
+
+func (s *Sessions) RevokeUserSessions(ctx context.Context, userID, exceptCookie string) error {
+	if exceptCookie != "" && s.Box != nil {
+		_, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, s.Box.Digest([]byte(exceptCookie)))
+		return err
+	}
+	_, err := s.DB.Exec(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID)
+	return err
+}
